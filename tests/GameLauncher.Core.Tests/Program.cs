@@ -193,6 +193,12 @@ try
     Check(stored.Platform == GamePlatform.Steam && stored.PlatformAppId == "55" && stored.Genre == Genre.Rpg, "upgrade keeps genre and fills app id");
     Check(stored.Profiles.Count(profile => profile.IsDefault) == 1, "stored profile has one default");
     repository.UpdateGenre(stored.Id, Genre.Fps);
+    repository.UpdateTitle(stored.Id, "Sky Quest");
+    repository.UpdateFolder(stored.Id, "角色扮演");
+    var named = repository.Get(stored.Id)!;
+    Check(named.Title == "Sky Quest" && named.Folder == "角色扮演", "rename and folder");
+    repository.UpdateFolder(stored.Id, null);
+    Check(repository.Get(stored.Id)!.Folder is null, "folder cleared");
     repository.MarkLaunched(stored.Id);
     repository.AddPlayTime(stored.Id, 40);
     var played = repository.Get(stored.Id)!;

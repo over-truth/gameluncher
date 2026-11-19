@@ -10,12 +10,14 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
         <Grid x:Name="DragRegion" Grid.ColumnSpan="2">
-            <TextBlock
-                Text="游戏启动器"
-                Margin="24,0,0,0"
-                VerticalAlignment="Center"
-                Foreground="{StaticResource MuteBrush}"
-                FontSize="13" />
+            <StackPanel Orientation="Horizontal" Margin="16,0,0,0" Spacing="8" VerticalAlignment="Center">
+                <Image x:Name="TitleIcon" Width="16" Height="16" />
+                <TextBlock
+                    Text="游戏启动器"
+                    VerticalAlignment="Center"
+                    Foreground="{StaticResource MuteBrush}"
+                    FontSize="13" />
+            </StackPanel>
         </Grid>
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>

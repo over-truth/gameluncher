@@ -2,6 +2,7 @@ using Microsoft.UI;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Graphics;
 using Windows.UI;
 
@@ -12,6 +13,7 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        ApplyIcon();
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(DragRegion);
         StyleCaption();
@@ -41,6 +43,16 @@ public sealed partial class MainWindow : Window
         ScanButton.Foreground = page == typeof(Views.ScanPage)
             ? new SolidColorBrush(Color.FromArgb(255, 26, 18, 6))
             : (Brush)Application.Current.Resources["InkBrush"];
+    }
+
+    private void ApplyIcon()
+    {
+        var icon = Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico");
+        if (File.Exists(icon))
+            AppWindow.SetIcon(icon);
+        var png = Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.png");
+        if (File.Exists(png))
+            TitleIcon.Source = new BitmapImage(new Uri(png));
     }
 
     private void StyleCaption()

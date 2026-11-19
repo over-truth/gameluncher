@@ -17,6 +17,7 @@ public sealed class GameRecord
     public long PlayTimeSeconds { get; set; }
     public bool IsFavorite { get; set; }
     public int SortOrder { get; set; }
+    public string? Folder { get; set; }
     public List<LaunchProfileRecord> Profiles { get; set; } = [];
 }
 

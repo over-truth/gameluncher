@@ -1,3 +1,6 @@
+using GameLauncher;
+using GameLauncher.ViewModels;
+using GameLauncher.Views;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -8,7 +11,34 @@ namespace GameLauncher.Controls;
 
 public sealed partial class CoverCard : UserControl
 {
-    public CoverCard() => InitializeComponent();
+    public CoverCard()
+    {
+        InitializeComponent();
+        HandCursor.Apply(this);
+    }
+
+    private void OnContextRequested(UIElement sender, ContextRequestedEventArgs args)
+    {
+        if (DataContext is not GameItemViewModel vm)
+            return;
+        if (FindPage() is not LibraryPage page)
+            return;
+        page.ShowGameMenu(vm, this);
+        args.Handled = true;
+    }
+
+    private LibraryPage? FindPage()
+    {
+        DependencyObject? current = this;
+        while (current is not null)
+        {
+            if (current is LibraryPage page)
+                return page;
+            current = VisualTreeHelper.GetParent(current);
+        }
+
+        return null;
+    }
 
     private void OnEntered(object sender, PointerRoutedEventArgs e) => Animate(1.045, -8);
 

@@ -39,7 +39,8 @@ public sealed class LibraryRepository
                     last_played_at TEXT,
                     play_time_seconds INTEGER NOT NULL DEFAULT 0,
                     is_favorite INTEGER NOT NULL DEFAULT 0,
-                    sort_order INTEGER NOT NULL DEFAULT 0
+                    sort_order INTEGER NOT NULL DEFAULT 0,
+                    folder TEXT
                 );
                 CREATE UNIQUE INDEX IF NOT EXISTS ux_games_install_path ON games(install_path);
                 CREATE TABLE IF NOT EXISTS launch_profiles (
@@ -57,6 +58,33 @@ public sealed class LibraryRepository
                     path TEXT PRIMARY KEY
                 );
                 """;
+            command.ExecuteNonQuery();
+            EnsureColumn(connection, "games", "folder", "TEXT");
+        }
+    }
+
+    public void UpdateTitle(Guid id, string title)
+    {
+        lock (_gate)
+        {
+            using var connection = Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE games SET title = $title WHERE id = $id";
+            command.Parameters.AddWithValue("$title", title.Trim());
+            command.Parameters.AddWithValue("$id", id.ToString("D"));
+            command.ExecuteNonQuery();
+        }
+    }
+
+    public void UpdateFolder(Guid id, string? folder)
+    {
+        lock (_gate)
+        {
+            using var connection = Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE games SET folder = $folder WHERE id = $id";
+            command.Parameters.AddWithValue("$folder", string.IsNullOrWhiteSpace(folder) ? DBNull.Value : folder.Trim());
+            command.Parameters.AddWithValue("$id", id.ToString("D"));
             command.ExecuteNonQuery();
         }
     }
@@ -477,11 +505,11 @@ public sealed class LibraryRepository
             INSERT INTO games (
                 id, title, platform, genre, install_path, executable_path, working_directory,
                 platform_app_id, cover_path, hero_path, added_at, last_played_at,
-                play_time_seconds, is_favorite, sort_order)
+                play_time_seconds, is_favorite, sort_order, folder)
             VALUES (
                 $id, $title, $platform, $genre, $install, $exe, $work,
                 $appId, $cover, $hero, $added, $played,
-                $play, $favorite, $sort)
+                $play, $favorite, $sort, $folder)
             """;
         BindGame(command, game);
         command.ExecuteNonQuery();
@@ -506,7 +534,8 @@ public sealed class LibraryRepository
                 last_played_at = $played,
                 play_time_seconds = $play,
                 is_favorite = $favorite,
-                sort_order = $sort
+                sort_order = $sort,
+                folder = $folder
             WHERE id = $id
             """;
         BindGame(command, game);
@@ -560,6 +589,7 @@ public sealed class LibraryRepository
         command.Parameters.AddWithValue("$play", game.PlayTimeSeconds);
         command.Parameters.AddWithValue("$favorite", game.IsFavorite ? 1 : 0);
         command.Parameters.AddWithValue("$sort", game.SortOrder);
+        command.Parameters.AddWithValue("$folder", string.IsNullOrWhiteSpace(game.Folder) ? DBNull.Value : game.Folder);
     }
 
     private static void BindProfile(SqliteCommand command, LaunchProfileRecord profile)
@@ -592,6 +622,7 @@ public sealed class LibraryRepository
             PlayTimeSeconds = reader.GetInt64(reader.GetOrdinal("play_time_seconds")),
             IsFavorite = reader.GetInt32(reader.GetOrdinal("is_favorite")) != 0,
             SortOrder = reader.GetInt32(reader.GetOrdinal("sort_order")),
+            Folder = OptionalString(reader, "folder"),
         };
     }
 
@@ -608,6 +639,23 @@ public sealed class LibraryRepository
             WorkingDirectory = OptionalString(reader, "working_directory"),
             IsDefault = reader.GetInt32(reader.GetOrdinal("is_default")) != 0,
         };
+    }
+
+    private static void EnsureColumn(SqliteConnection connection, string table, string column, string type)
+    {
+        using var info = connection.CreateCommand();
+        info.CommandText = $"PRAGMA table_info({table})";
+        using var reader = info.ExecuteReader();
+        while (reader.Read())
+        {
+            if (reader.GetString(1).Equals(column, StringComparison.OrdinalIgnoreCase))
+                return;
+        }
+
+        reader.Close();
+        using var alter = connection.CreateCommand();
+        alter.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} {type}";
+        alter.ExecuteNonQuery();
     }
 
     private static string? OptionalString(SqliteDataReader reader, string name)

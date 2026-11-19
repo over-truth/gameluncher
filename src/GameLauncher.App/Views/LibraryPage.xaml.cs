@@ -1,8 +1,11 @@
+using System.Diagnostics;
+using GameLauncher;
 using GameLauncher.Core.Launching;
 using GameLauncher.Core.Models;
 using GameLauncher.ViewModels;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.Storage.Pickers;
 using WinRT.Interop;
@@ -22,6 +25,8 @@ public sealed partial class LibraryPage : Page
         InitializeComponent();
         FilterGenreBox.ItemsSource = Labels.GenreFilters;
         FilterGenreBox.SelectedIndex = 0;
+        FilterFolderBox.ItemsSource = new[] { new FolderChoice("all", "全部文件夹") };
+        FilterFolderBox.SelectedIndex = 0;
         SortBox.ItemsSource = Labels.Sorts;
         SortBox.SelectedIndex = 0;
         GameGenreBox.ItemsSource = Labels.AllGenres;
@@ -44,6 +49,7 @@ public sealed partial class LibraryPage : Page
             _all.Add(vm);
         }
 
+        RebuildFolderFilter();
         ApplyFilter();
         if (selected is Guid id)
         {
@@ -83,7 +89,16 @@ public sealed partial class LibraryPage : Page
             query = query.Where(item =>
                 item.Title.Contains(text, StringComparison.OrdinalIgnoreCase) ||
                 item.PlatformLabel.Contains(text, StringComparison.OrdinalIgnoreCase) ||
-                item.GenreLabel.Contains(text, StringComparison.OrdinalIgnoreCase));
+                item.GenreLabel.Contains(text, StringComparison.OrdinalIgnoreCase) ||
+                (item.Record.Folder?.Contains(text, StringComparison.OrdinalIgnoreCase) ?? false));
+        }
+
+        if (FilterFolderBox.SelectedItem is FolderChoice { Id: "none" })
+            query = query.Where(item => string.IsNullOrWhiteSpace(item.Record.Folder));
+        else if (FilterFolderBox.SelectedItem is FolderChoice { Id: { } folderId } && folderId.StartsWith("folder:", StringComparison.Ordinal))
+        {
+            var folder = folderId["folder:".Length..];
+            query = query.Where(item => string.Equals(item.Record.Folder, folder, StringComparison.OrdinalIgnoreCase));
         }
 
         if (FilterGenreBox.SelectedItem is GenreFilter { Genre: { } genre })
@@ -187,10 +202,170 @@ public sealed partial class LibraryPage : Page
 
     private void OnFilterChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (SearchBox is null || FilterGenreBox.SelectedItem is null)
+        if (_suspend || SearchBox is null || FilterGenreBox.SelectedItem is null || FilterFolderBox.SelectedItem is null)
             return;
         ApplyFilter();
     }
+
+    private void RebuildFolderFilter()
+    {
+        var previous = (FilterFolderBox.SelectedItem as FolderChoice)?.Id;
+        var choices = new List<FolderChoice>
+        {
+            new("all", "全部文件夹"),
+            new("none", "未归类"),
+        };
+        foreach (var name in _all
+                     .Select(item => item.Record.Folder)
+                     .Where(name => !string.IsNullOrWhiteSpace(name))
+                     .Distinct(StringComparer.CurrentCultureIgnoreCase)
+                     .OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase))
+            choices.Add(new("folder:" + name, name!));
+
+        _suspend = true;
+        FilterFolderBox.ItemsSource = choices;
+        FilterFolderBox.SelectedItem = choices.FirstOrDefault(choice => choice.Id == previous) ?? choices[0];
+        _suspend = false;
+    }
+
+    public void ShowGameMenu(GameItemViewModel vm, FrameworkElement anchor)
+    {
+        var menu = new MenuFlyout();
+        menu.Items.Add(Item("重命名", "\uE8AC", () => _ = RenameGame(vm)));
+        menu.Items.Add(FolderMenu(vm));
+        menu.Items.Add(new MenuFlyoutSeparator());
+        menu.Items.Add(Item("打开游戏目录", "\uE838", () => _ = OpenFolder(vm)));
+        menu.ShowAt(anchor);
+    }
+
+    private void OnHeroRightTapped(object sender, RightTappedRoutedEventArgs e)
+    {
+        if (Current is not GameItemViewModel vm)
+            return;
+        e.Handled = true;
+        ShowGameMenu(vm, HeroPanel);
+    }
+
+    private MenuFlyoutSubItem FolderMenu(GameItemViewModel vm)
+    {
+        var move = new MenuFlyoutSubItem { Text = "移至文件夹" };
+        foreach (var name in FolderNames())
+        {
+            var folder = name;
+            var current = string.Equals(vm.Record.Folder, folder, StringComparison.OrdinalIgnoreCase);
+            move.Items.Add(Item(current ? $"✓  {folder}" : folder, "\uE8B7", () => AssignFolder(vm, folder)));
+        }
+
+        if (move.Items.Count > 0)
+            move.Items.Add(new MenuFlyoutSeparator());
+        move.Items.Add(Item("新建文件夹…", "\uE710", () => _ = CreateFolder(vm)));
+        if (!string.IsNullOrWhiteSpace(vm.Record.Folder))
+            move.Items.Add(Item("移出文件夹", "\uE74D", () => AssignFolder(vm, null)));
+        return move;
+    }
+
+    private IEnumerable<string> FolderNames()
+        => _all
+            .Select(item => item.Record.Folder)
+            .Where(name => !string.IsNullOrWhiteSpace(name))
+            .Select(name => name!)
+            .Distinct(StringComparer.CurrentCultureIgnoreCase)
+            .OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase);
+
+    private async Task RenameGame(GameItemViewModel vm)
+    {
+        var box = new TextBox { Text = vm.Title, SelectionStart = vm.Title.Length };
+        var dialog = new ContentDialog
+        {
+            Title = "重命名",
+            Content = box,
+            PrimaryButtonText = "保存",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = XamlRoot,
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+            return;
+        var title = box.Text.Trim();
+        if (title.Length == 0)
+        {
+            await Alert("名称不能为空。");
+            return;
+        }
+
+        App.Library.UpdateTitle(vm.Record.Id, title);
+        RefreshGame(vm);
+    }
+
+    private async Task CreateFolder(GameItemViewModel vm)
+    {
+        var box = new TextBox { PlaceholderText = "例如：角色扮演" };
+        var dialog = new ContentDialog
+        {
+            Title = "新建文件夹",
+            Content = box,
+            PrimaryButtonText = "移入",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = XamlRoot,
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+            return;
+        var name = box.Text.Trim();
+        if (name.Length == 0)
+        {
+            await Alert("文件夹名称不能为空。");
+            return;
+        }
+
+        var existing = FolderNames().FirstOrDefault(folder => folder.Equals(name, StringComparison.OrdinalIgnoreCase));
+        AssignFolder(vm, existing ?? name);
+    }
+
+    private void AssignFolder(GameItemViewModel vm, string? folder)
+    {
+        App.Library.UpdateFolder(vm.Record.Id, folder);
+        RefreshGame(vm);
+    }
+
+    private async Task OpenFolder(GameItemViewModel vm)
+    {
+        var path = vm.Record.InstallPath;
+        if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
+        {
+            await Alert("找不到这个游戏的安装目录。");
+            return;
+        }
+
+        Process.Start(new ProcessStartInfo
+        {
+            FileName = "explorer.exe",
+            Arguments = $"\"{path}\"",
+            UseShellExecute = true,
+        });
+    }
+
+    private void RefreshGame(GameItemViewModel vm)
+    {
+        var fresh = App.Library.Get(vm.Record.Id);
+        if (fresh is null)
+            return;
+        vm.Refresh(fresh);
+        RebuildFolderFilter();
+        ApplyFilter();
+        if (ReferenceEquals(Current, vm))
+            ShowHero(vm);
+    }
+
+    private static MenuFlyoutItem Item(string text, string glyph, Action action)
+        => new()
+        {
+            Text = text,
+            Icon = new FontIcon { Glyph = glyph },
+            Command = new RelayCommand(action),
+        };
+
+    private sealed record FolderChoice(string Id, string Name);
 
     private void ShowHall(object sender, RoutedEventArgs e)
     {

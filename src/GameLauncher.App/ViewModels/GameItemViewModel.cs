@@ -33,16 +33,29 @@ public sealed class GameItemViewModel : Observable
             hash = unchecked(hash * 31 + ch);
         var color = Palette[Math.Abs(hash) % Palette.Length];
         Placeholder = new SolidColorBrush(color);
-        var trimmed = record.Title.Trim();
-        Initial = trimmed.Length == 0 ? "?" : trimmed[..1].ToUpperInvariant();
         LoadImages();
     }
 
     public GameRecord Record => _record;
 
     public string Title => _record.Title;
-    public string Initial { get; }
-    public string PlatformLabel => Labels.PlatformName(_record.Platform);
+    public string Initial
+    {
+        get
+        {
+            var trimmed = _record.Title.Trim();
+            return trimmed.Length == 0 ? "?" : trimmed[..1].ToUpperInvariant();
+        }
+    }
+
+    public string PlatformLabel
+    {
+        get
+        {
+            var platform = Labels.PlatformName(_record.Platform);
+            return string.IsNullOrWhiteSpace(_record.Folder) ? platform : $"{platform} · {_record.Folder}";
+        }
+    }
     public string GenreLabel => Labels.GenreName(_record.Genre);
     public string HeroSubtitle => $"{PlatformLabel}   ·   {GenreLabel}   ·   {Labels.LastPlayed(_record.LastPlayedAt)}   ·   {Labels.PlayTime(_record.PlayTimeSeconds)}";
     public ImageSource? Cover { get; private set; }
@@ -76,6 +89,7 @@ public sealed class GameItemViewModel : Observable
         _record = record;
         LoadImages();
         OnPropertyChanged(nameof(Title));
+        OnPropertyChanged(nameof(Initial));
         OnPropertyChanged(nameof(PlatformLabel));
         OnPropertyChanged(nameof(GenreLabel));
         OnPropertyChanged(nameof(HeroSubtitle));
