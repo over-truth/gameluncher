@@ -1,0 +1,618 @@
+using GameLauncher.Core.Launching;
+using GameLauncher.Core.Models;
+using GameLauncher.Core.Scanning;
+using Microsoft.Data.Sqlite;
+
+namespace GameLauncher.Core.Data;
+
+public sealed class LibraryRepository
+{
+    private readonly string _path;
+    private readonly object _gate = new();
+
+    public LibraryRepository(string path) => _path = path;
+
+    public void Initialize()
+    {
+        var directory = Path.GetDirectoryName(_path);
+        if (!string.IsNullOrEmpty(directory))
+            Directory.CreateDirectory(directory);
+
+        lock (_gate)
+        {
+            using var connection = Open();
+            using var command = connection.CreateCommand();
+            command.CommandText =
+                """
+                CREATE TABLE IF NOT EXISTS games (
+                    id TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    platform INTEGER NOT NULL,
+                    genre INTEGER NOT NULL,
+                    install_path TEXT NOT NULL,
+                    executable_path TEXT,
+                    working_directory TEXT,
+                    platform_app_id TEXT,
+                    cover_path TEXT,
+                    hero_path TEXT,
+                    added_at TEXT NOT NULL,
+                    last_played_at TEXT,
+                    play_time_seconds INTEGER NOT NULL DEFAULT 0,
+                    is_favorite INTEGER NOT NULL DEFAULT 0,
+                    sort_order INTEGER NOT NULL DEFAULT 0
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS ux_games_install_path ON games(install_path);
+                CREATE TABLE IF NOT EXISTS launch_profiles (
+                    id TEXT PRIMARY KEY,
+                    game_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    kind INTEGER NOT NULL,
+                    arguments TEXT NOT NULL DEFAULT '',
+                    executable_path TEXT,
+                    working_directory TEXT,
+                    is_default INTEGER NOT NULL DEFAULT 0,
+                    FOREIGN KEY(game_id) REFERENCES games(id) ON DELETE CASCADE
+                );
+                CREATE TABLE IF NOT EXISTS scan_roots (
+                    path TEXT PRIMARY KEY
+                );
+                """;
+            command.ExecuteNonQuery();
+        }
+    }
+
+    public IReadOnlyList<GameRecord> ListGames()
+    {
+        lock (_gate)
+        {
+            using var connection = Open();
+            var games = ReadGames(connection);
+            AttachProfiles(connection, games);
+            return games;
+        }
+    }
+
+    public GameRecord? Get(Guid id)
+    {
+        lock (_gate)
+        {
+            using var connection = Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT * FROM games WHERE id = $id";
+            command.Parameters.AddWithValue("$id", id.ToString("D"));
+            using var reader = command.ExecuteReader();
+            if (!reader.Read())
+                return null;
+            var game = ReadGame(reader);
+            reader.Close();
+            AttachProfiles(connection, [game]);
+            return game;
+        }
+    }
+
+    public LibraryAddResult AddOrUpgrade(DetectedGame detected, Genre? genreOverride = null)
+    {
+        var genre = genreOverride ?? detected.Genre;
+        var install = PathNormalizer.Normalize(detected.InstallPath);
+        lock (_gate)
+        {
+            using var connection = Open();
+            var existing = FindByPath(connection, install);
+            if (existing is null && !string.IsNullOrWhiteSpace(detected.PlatformAppId))
+                existing = FindByAppId(connection, detected.PlatformAppId);
+            if (existing is null)
+            {
+                var game = new GameRecord
+                {
+                    Id = Guid.NewGuid(),
+                    Title = detected.Title.Trim(),
+                    Platform = detected.Platform,
+                    Genre = genre,
+                    InstallPath = install,
+                    ExecutablePath = detected.ExecutablePath,
+                    WorkingDirectory = detected.WorkingDirectory,
+                    PlatformAppId = detected.PlatformAppId,
+                    AddedAt = DateTimeOffset.Now,
+                    SortOrder = NextSort(connection),
+                };
+                InsertGame(connection, game);
+                foreach (var profile in LaunchProfileFactory.Create(game.Id, detected))
+                    InsertProfile(connection, profile);
+                return LibraryAddResult.Added;
+            }
+
+            var changed = false;
+            if (string.IsNullOrWhiteSpace(existing.PlatformAppId) && !string.IsNullOrWhiteSpace(detected.PlatformAppId))
+            {
+                existing.Platform = detected.Platform;
+                existing.PlatformAppId = detected.PlatformAppId;
+                changed = true;
+            }
+
+            if (string.IsNullOrWhiteSpace(existing.ExecutablePath) && !string.IsNullOrWhiteSpace(detected.ExecutablePath))
+            {
+                existing.ExecutablePath = detected.ExecutablePath;
+                existing.WorkingDirectory ??= detected.WorkingDirectory;
+                changed = true;
+            }
+
+            if (existing.Genre == Genre.Uncategorized && genre != Genre.Uncategorized)
+            {
+                existing.Genre = genre;
+                changed = true;
+            }
+
+            if (changed)
+                UpdateGame(connection, existing);
+
+            AttachProfiles(connection, [existing]);
+            foreach (var profile in LaunchProfileFactory.Create(existing.Id, detected))
+            {
+                if (existing.Profiles.Any(item => item.Kind == profile.Kind))
+                    continue;
+                profile.IsDefault = existing.Profiles.Count == 0;
+                InsertProfile(connection, profile);
+            }
+
+            return LibraryAddResult.Updated;
+        }
+    }
+
+    public void UpdateGenre(Guid id, Genre genre)
+    {
+        lock (_gate)
+        {
+            using var connection = Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE games SET genre = $genre WHERE id = $id";
+            command.Parameters.AddWithValue("$genre", (int)genre);
+            command.Parameters.AddWithValue("$id", id.ToString("D"));
+            command.ExecuteNonQuery();
+        }
+    }
+
+    public void UpdateFavorite(Guid id, bool favorite)
+    {
+        lock (_gate)
+        {
+            using var connection = Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE games SET is_favorite = $favorite WHERE id = $id";
+            command.Parameters.AddWithValue("$favorite", favorite ? 1 : 0);
+            command.Parameters.AddWithValue("$id", id.ToString("D"));
+            command.ExecuteNonQuery();
+        }
+    }
+
+    public void UpdateMetadata(Guid id, Genre genre, string? coverPath, string? heroPath)
+    {
+        lock (_gate)
+        {
+            using var connection = Open();
+            using var command = connection.CreateCommand();
+            command.CommandText =
+                """
+                UPDATE games
+                SET genre = CASE WHEN genre = $uncategorized THEN $genre ELSE genre END,
+                    cover_path = COALESCE(cover_path, $cover),
+                    hero_path = COALESCE(hero_path, $hero)
+                WHERE id = $id
+                """;
+            command.Parameters.AddWithValue("$uncategorized", (int)Genre.Uncategorized);
+            command.Parameters.AddWithValue("$genre", (int)genre);
+            command.Parameters.AddWithValue("$cover", (object?)coverPath ?? DBNull.Value);
+            command.Parameters.AddWithValue("$hero", (object?)heroPath ?? DBNull.Value);
+            command.Parameters.AddWithValue("$id", id.ToString("D"));
+            command.ExecuteNonQuery();
+        }
+    }
+
+    public void MarkLaunched(Guid id)
+    {
+        lock (_gate)
+        {
+            using var connection = Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE games SET last_played_at = $played WHERE id = $id";
+            command.Parameters.AddWithValue("$played", DateTimeOffset.Now.ToString("O"));
+            command.Parameters.AddWithValue("$id", id.ToString("D"));
+            command.ExecuteNonQuery();
+        }
+    }
+
+    public void AddPlayTime(Guid id, long seconds)
+    {
+        if (seconds <= 0)
+            return;
+        lock (_gate)
+        {
+            using var connection = Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE games SET play_time_seconds = play_time_seconds + $seconds WHERE id = $id";
+            command.Parameters.AddWithValue("$seconds", seconds);
+            command.Parameters.AddWithValue("$id", id.ToString("D"));
+            command.ExecuteNonQuery();
+        }
+    }
+
+    public void UpdateIdentity(Guid id, GamePlatform platform, string appId)
+    {
+        lock (_gate)
+        {
+            using var connection = Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE games SET platform = $platform, platform_app_id = $app WHERE id = $id";
+            command.Parameters.AddWithValue("$platform", (int)platform);
+            command.Parameters.AddWithValue("$app", appId);
+            command.Parameters.AddWithValue("$id", id.ToString("D"));
+            command.ExecuteNonQuery();
+        }
+    }
+
+    public void UpdateArtwork(Guid id, Genre genre, string? coverPath, string? heroPath, bool replaceCover, bool replaceHero)
+    {
+        lock (_gate)
+        {
+            using var connection = Open();
+            using var command = connection.CreateCommand();
+            command.CommandText =
+                """
+                UPDATE games
+                SET genre = CASE WHEN genre = $uncategorized THEN $genre ELSE genre END,
+                    cover_path = CASE WHEN $replaceCover = 1 THEN $cover ELSE COALESCE(cover_path, $cover) END,
+                    hero_path = CASE WHEN $replaceHero = 1 THEN $hero ELSE COALESCE(hero_path, $hero) END
+                WHERE id = $id
+                """;
+            command.Parameters.AddWithValue("$uncategorized", (int)Genre.Uncategorized);
+            command.Parameters.AddWithValue("$genre", (int)genre);
+            command.Parameters.AddWithValue("$cover", (object?)coverPath ?? DBNull.Value);
+            command.Parameters.AddWithValue("$hero", (object?)heroPath ?? DBNull.Value);
+            command.Parameters.AddWithValue("$replaceCover", replaceCover ? 1 : 0);
+            command.Parameters.AddWithValue("$replaceHero", replaceHero ? 1 : 0);
+            command.Parameters.AddWithValue("$id", id.ToString("D"));
+            command.ExecuteNonQuery();
+        }
+    }
+
+    public void DeleteGame(Guid id)
+    {
+        lock (_gate)
+        {
+            using var connection = Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "DELETE FROM games WHERE id = $id";
+            command.Parameters.AddWithValue("$id", id.ToString("D"));
+            command.ExecuteNonQuery();
+        }
+    }
+
+    public void InsertProfile(LaunchProfileRecord profile)
+    {
+        lock (_gate)
+        {
+            using var connection = Open();
+            if (profile.IsDefault)
+                ClearDefault(connection, profile.GameId);
+            InsertProfile(connection, profile);
+        }
+    }
+
+    public void UpdateProfile(LaunchProfileRecord profile)
+    {
+        lock (_gate)
+        {
+            using var connection = Open();
+            if (profile.IsDefault)
+                ClearDefault(connection, profile.GameId);
+            using var command = connection.CreateCommand();
+            command.CommandText =
+                """
+                UPDATE launch_profiles
+                SET name = $name,
+                    kind = $kind,
+                    arguments = $arguments,
+                    executable_path = $exe,
+                    working_directory = $work,
+                    is_default = $isDefault
+                WHERE id = $id
+                """;
+            BindProfile(command, profile);
+            command.ExecuteNonQuery();
+        }
+    }
+
+    public void DeleteProfile(Guid gameId, Guid profileId)
+    {
+        lock (_gate)
+        {
+            using var connection = Open();
+            using var count = connection.CreateCommand();
+            count.CommandText = "SELECT COUNT(*) FROM launch_profiles WHERE game_id = $game";
+            count.Parameters.AddWithValue("$game", gameId.ToString("D"));
+            var total = Convert.ToInt32(count.ExecuteScalar());
+            if (total <= 1)
+                throw new InvalidOperationException("至少留一个启动方案。");
+
+            using var lookup = connection.CreateCommand();
+            lookup.CommandText = "SELECT is_default FROM launch_profiles WHERE id = $id";
+            lookup.Parameters.AddWithValue("$id", profileId.ToString("D"));
+            var wasDefault = Convert.ToInt32(lookup.ExecuteScalar() ?? 0) == 1;
+
+            using var delete = connection.CreateCommand();
+            delete.CommandText = "DELETE FROM launch_profiles WHERE id = $id";
+            delete.Parameters.AddWithValue("$id", profileId.ToString("D"));
+            delete.ExecuteNonQuery();
+
+            if (!wasDefault)
+                return;
+
+            using var promote = connection.CreateCommand();
+            promote.CommandText =
+                """
+                UPDATE launch_profiles
+                SET is_default = 1
+                WHERE id = (SELECT id FROM launch_profiles WHERE game_id = $game LIMIT 1)
+                """;
+            promote.Parameters.AddWithValue("$game", gameId.ToString("D"));
+            promote.ExecuteNonQuery();
+        }
+    }
+
+    public IReadOnlyList<string> ListRoots()
+    {
+        lock (_gate)
+        {
+            using var connection = Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT path FROM scan_roots ORDER BY path";
+            using var reader = command.ExecuteReader();
+            var roots = new List<string>();
+            while (reader.Read())
+                roots.Add(reader.GetString(0));
+            return roots;
+        }
+    }
+
+    public void AddRoot(string path)
+    {
+        var normalized = PathNormalizer.Normalize(path);
+        lock (_gate)
+        {
+            using var connection = Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "INSERT OR IGNORE INTO scan_roots(path) VALUES ($path)";
+            command.Parameters.AddWithValue("$path", normalized);
+            command.ExecuteNonQuery();
+        }
+    }
+
+    public void RemoveRoot(string path)
+    {
+        lock (_gate)
+        {
+            using var connection = Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "DELETE FROM scan_roots WHERE path = $path";
+            command.Parameters.AddWithValue("$path", PathNormalizer.Normalize(path));
+            command.ExecuteNonQuery();
+        }
+    }
+
+    private SqliteConnection Open()
+    {
+        var builder = new SqliteConnectionStringBuilder
+        {
+            DataSource = _path,
+            Mode = SqliteOpenMode.ReadWriteCreate,
+            Cache = SqliteCacheMode.Shared,
+            DefaultTimeout = 5,
+        };
+        var connection = new SqliteConnection(builder.ConnectionString);
+        connection.Open();
+        using var pragma = connection.CreateCommand();
+        pragma.CommandText = "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;";
+        pragma.ExecuteNonQuery();
+        return connection;
+    }
+
+    private static List<GameRecord> ReadGames(SqliteConnection connection)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT * FROM games ORDER BY sort_order, title";
+        using var reader = command.ExecuteReader();
+        var games = new List<GameRecord>();
+        while (reader.Read())
+            games.Add(ReadGame(reader));
+        return games;
+    }
+
+    private static GameRecord? FindByAppId(SqliteConnection connection, string appId)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT * FROM games WHERE platform_app_id = $app COLLATE NOCASE LIMIT 1";
+        command.Parameters.AddWithValue("$app", appId);
+        using var reader = command.ExecuteReader();
+        return reader.Read() ? ReadGame(reader) : null;
+    }
+
+    private static GameRecord? FindByPath(SqliteConnection connection, string path)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT * FROM games WHERE install_path = $path COLLATE NOCASE";
+        command.Parameters.AddWithValue("$path", path);
+        using var reader = command.ExecuteReader();
+        return reader.Read() ? ReadGame(reader) : null;
+    }
+
+    private static void AttachProfiles(SqliteConnection connection, IReadOnlyList<GameRecord> games)
+    {
+        if (games.Count == 0)
+            return;
+        var map = games.ToDictionary(game => game.Id);
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT * FROM launch_profiles";
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            var profile = ReadProfile(reader);
+            if (map.TryGetValue(profile.GameId, out var game))
+                game.Profiles.Add(profile);
+        }
+
+        foreach (var game in games)
+        {
+            game.Profiles.Sort((left, right) =>
+            {
+                var byDefault = right.IsDefault.CompareTo(left.IsDefault);
+                return byDefault != 0 ? byDefault : string.Compare(left.Name, right.Name, StringComparison.CurrentCultureIgnoreCase);
+            });
+        }
+    }
+
+    private static void InsertGame(SqliteConnection connection, GameRecord game)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText =
+            """
+            INSERT INTO games (
+                id, title, platform, genre, install_path, executable_path, working_directory,
+                platform_app_id, cover_path, hero_path, added_at, last_played_at,
+                play_time_seconds, is_favorite, sort_order)
+            VALUES (
+                $id, $title, $platform, $genre, $install, $exe, $work,
+                $appId, $cover, $hero, $added, $played,
+                $play, $favorite, $sort)
+            """;
+        BindGame(command, game);
+        command.ExecuteNonQuery();
+    }
+
+    private static void UpdateGame(SqliteConnection connection, GameRecord game)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText =
+            """
+            UPDATE games SET
+                title = $title,
+                platform = $platform,
+                genre = $genre,
+                install_path = $install,
+                executable_path = $exe,
+                working_directory = $work,
+                platform_app_id = $appId,
+                cover_path = $cover,
+                hero_path = $hero,
+                added_at = $added,
+                last_played_at = $played,
+                play_time_seconds = $play,
+                is_favorite = $favorite,
+                sort_order = $sort
+            WHERE id = $id
+            """;
+        BindGame(command, game);
+        command.ExecuteNonQuery();
+    }
+
+    private static void InsertProfile(SqliteConnection connection, LaunchProfileRecord profile)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText =
+            """
+            INSERT INTO launch_profiles (
+                id, game_id, name, kind, arguments, executable_path, working_directory, is_default)
+            VALUES (
+                $id, $game, $name, $kind, $arguments, $exe, $work, $isDefault)
+            """;
+        BindProfile(command, profile);
+        command.Parameters.AddWithValue("$game", profile.GameId.ToString("D"));
+        command.ExecuteNonQuery();
+    }
+
+    private static void ClearDefault(SqliteConnection connection, Guid gameId)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE launch_profiles SET is_default = 0 WHERE game_id = $game";
+        command.Parameters.AddWithValue("$game", gameId.ToString("D"));
+        command.ExecuteNonQuery();
+    }
+
+    private static int NextSort(SqliteConnection connection)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COALESCE(MAX(sort_order), 0) + 1 FROM games";
+        return Convert.ToInt32(command.ExecuteScalar());
+    }
+
+    private static void BindGame(SqliteCommand command, GameRecord game)
+    {
+        command.Parameters.AddWithValue("$id", game.Id.ToString("D"));
+        command.Parameters.AddWithValue("$title", game.Title);
+        command.Parameters.AddWithValue("$platform", (int)game.Platform);
+        command.Parameters.AddWithValue("$genre", (int)game.Genre);
+        command.Parameters.AddWithValue("$install", game.InstallPath);
+        command.Parameters.AddWithValue("$exe", (object?)game.ExecutablePath ?? DBNull.Value);
+        command.Parameters.AddWithValue("$work", (object?)game.WorkingDirectory ?? DBNull.Value);
+        command.Parameters.AddWithValue("$appId", (object?)game.PlatformAppId ?? DBNull.Value);
+        command.Parameters.AddWithValue("$cover", (object?)game.CoverPath ?? DBNull.Value);
+        command.Parameters.AddWithValue("$hero", (object?)game.HeroPath ?? DBNull.Value);
+        command.Parameters.AddWithValue("$added", game.AddedAt.ToString("O"));
+        command.Parameters.AddWithValue("$played", game.LastPlayedAt?.ToString("O") ?? (object)DBNull.Value);
+        command.Parameters.AddWithValue("$play", game.PlayTimeSeconds);
+        command.Parameters.AddWithValue("$favorite", game.IsFavorite ? 1 : 0);
+        command.Parameters.AddWithValue("$sort", game.SortOrder);
+    }
+
+    private static void BindProfile(SqliteCommand command, LaunchProfileRecord profile)
+    {
+        command.Parameters.AddWithValue("$id", profile.Id.ToString("D"));
+        command.Parameters.AddWithValue("$name", profile.Name);
+        command.Parameters.AddWithValue("$kind", (int)profile.Kind);
+        command.Parameters.AddWithValue("$arguments", profile.Arguments ?? "");
+        command.Parameters.AddWithValue("$exe", (object?)profile.ExecutablePath ?? DBNull.Value);
+        command.Parameters.AddWithValue("$work", (object?)profile.WorkingDirectory ?? DBNull.Value);
+        command.Parameters.AddWithValue("$isDefault", profile.IsDefault ? 1 : 0);
+    }
+
+    private static GameRecord ReadGame(SqliteDataReader reader)
+    {
+        return new GameRecord
+        {
+            Id = Guid.Parse(reader.GetString(reader.GetOrdinal("id"))),
+            Title = reader.GetString(reader.GetOrdinal("title")),
+            Platform = (GamePlatform)reader.GetInt32(reader.GetOrdinal("platform")),
+            Genre = (Genre)reader.GetInt32(reader.GetOrdinal("genre")),
+            InstallPath = reader.GetString(reader.GetOrdinal("install_path")),
+            ExecutablePath = OptionalString(reader, "executable_path"),
+            WorkingDirectory = OptionalString(reader, "working_directory"),
+            PlatformAppId = OptionalString(reader, "platform_app_id"),
+            CoverPath = OptionalString(reader, "cover_path"),
+            HeroPath = OptionalString(reader, "hero_path"),
+            AddedAt = DateTimeOffset.Parse(reader.GetString(reader.GetOrdinal("added_at"))),
+            LastPlayedAt = OptionalString(reader, "last_played_at") is string played ? DateTimeOffset.Parse(played) : null,
+            PlayTimeSeconds = reader.GetInt64(reader.GetOrdinal("play_time_seconds")),
+            IsFavorite = reader.GetInt32(reader.GetOrdinal("is_favorite")) != 0,
+            SortOrder = reader.GetInt32(reader.GetOrdinal("sort_order")),
+        };
+    }
+
+    private static LaunchProfileRecord ReadProfile(SqliteDataReader reader)
+    {
+        return new LaunchProfileRecord
+        {
+            Id = Guid.Parse(reader.GetString(reader.GetOrdinal("id"))),
+            GameId = Guid.Parse(reader.GetString(reader.GetOrdinal("game_id"))),
+            Name = reader.GetString(reader.GetOrdinal("name")),
+            Kind = (LaunchKind)reader.GetInt32(reader.GetOrdinal("kind")),
+            Arguments = reader.GetString(reader.GetOrdinal("arguments")),
+            ExecutablePath = OptionalString(reader, "executable_path"),
+            WorkingDirectory = OptionalString(reader, "working_directory"),
+            IsDefault = reader.GetInt32(reader.GetOrdinal("is_default")) != 0,
+        };
+    }
+
+    private static string? OptionalString(SqliteDataReader reader, string name)
+    {
+        var ordinal = reader.GetOrdinal(name);
+        return reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
+    }
+}

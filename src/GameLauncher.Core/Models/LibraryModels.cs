@@ -1,0 +1,41 @@
+namespace GameLauncher.Core.Models;
+
+public sealed class GameRecord
+{
+    public Guid Id { get; set; }
+    public string Title { get; set; } = "";
+    public GamePlatform Platform { get; set; }
+    public Genre Genre { get; set; }
+    public string InstallPath { get; set; } = "";
+    public string? ExecutablePath { get; set; }
+    public string? WorkingDirectory { get; set; }
+    public string? PlatformAppId { get; set; }
+    public string? CoverPath { get; set; }
+    public string? HeroPath { get; set; }
+    public DateTimeOffset AddedAt { get; set; }
+    public DateTimeOffset? LastPlayedAt { get; set; }
+    public long PlayTimeSeconds { get; set; }
+    public bool IsFavorite { get; set; }
+    public int SortOrder { get; set; }
+    public List<LaunchProfileRecord> Profiles { get; set; } = [];
+}
+
+public sealed class LaunchProfileRecord
+{
+    public Guid Id { get; set; }
+    public Guid GameId { get; set; }
+    public string Name { get; set; } = "";
+    public LaunchKind Kind { get; set; }
+    public string Arguments { get; set; } = "";
+    public string? ExecutablePath { get; set; }
+    public string? WorkingDirectory { get; set; }
+    public bool IsDefault { get; set; }
+}
+
+public sealed record ScanProgress(string CurrentPath, int Found, int Visited);
+
+public sealed class ScanBatch
+{
+    public required IReadOnlyList<DetectedGame> Games { get; init; }
+    public required IReadOnlyList<string> Errors { get; init; }
+}

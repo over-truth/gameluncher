@@ -1,0 +1,107 @@
+using GameLauncher.Core.Metadata;
+using GameLauncher.Core.Models;
+using Microsoft.UI;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.UI;
+
+namespace GameLauncher.ViewModels;
+
+public sealed class GameItemViewModel : Observable
+{
+    private static readonly Color[] Palette =
+    [
+        Color.FromArgb(255, 47, 58, 84),
+        Color.FromArgb(255, 92, 58, 48),
+        Color.FromArgb(255, 38, 78, 70),
+        Color.FromArgb(255, 92, 72, 38),
+        Color.FromArgb(255, 62, 48, 92),
+        Color.FromArgb(255, 36, 68, 96),
+        Color.FromArgb(255, 96, 42, 64),
+        Color.FromArgb(255, 48, 78, 44),
+    ];
+
+    private GameRecord _record;
+    private bool _selected;
+
+    public GameItemViewModel(GameRecord record)
+    {
+        _record = record;
+        var hash = 0;
+        foreach (var ch in record.Title)
+            hash = unchecked(hash * 31 + ch);
+        var color = Palette[Math.Abs(hash) % Palette.Length];
+        Placeholder = new SolidColorBrush(color);
+        var trimmed = record.Title.Trim();
+        Initial = trimmed.Length == 0 ? "?" : trimmed[..1].ToUpperInvariant();
+        LoadImages();
+    }
+
+    public GameRecord Record => _record;
+
+    public string Title => _record.Title;
+    public string Initial { get; }
+    public string PlatformLabel => Labels.PlatformName(_record.Platform);
+    public string GenreLabel => Labels.GenreName(_record.Genre);
+    public string HeroSubtitle => $"{PlatformLabel}   ·   {GenreLabel}   ·   {Labels.LastPlayed(_record.LastPlayedAt)}   ·   {Labels.PlayTime(_record.PlayTimeSeconds)}";
+    public ImageSource? Cover { get; private set; }
+    public ImageSource? Hero { get; private set; }
+    public Stretch CoverStretch { get; private set; } = Stretch.UniformToFill;
+    public Brush Placeholder { get; }
+    public Brush AccentBorder => _selected
+        ? new SolidColorBrush(Color.FromArgb(255, 231, 177, 90))
+        : new SolidColorBrush(Colors.Transparent);
+    public Visibility FavoriteVisibility => _record.IsFavorite ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility LetterVisibility => Cover is null ? Visibility.Visible : Visibility.Collapsed;
+
+    public bool IsSelected
+    {
+        get => _selected;
+        set
+        {
+            if (_selected == value)
+                return;
+            _selected = value;
+            OnPropertyChanged(nameof(IsSelected));
+            OnPropertyChanged(nameof(AccentBorder));
+        }
+    }
+
+    public RelayCommand? OpenCommand { get; set; }
+    public RelayCommand? PlayCommand { get; set; }
+
+    public void Refresh(GameRecord record)
+    {
+        _record = record;
+        LoadImages();
+        OnPropertyChanged(nameof(Title));
+        OnPropertyChanged(nameof(PlatformLabel));
+        OnPropertyChanged(nameof(GenreLabel));
+        OnPropertyChanged(nameof(HeroSubtitle));
+        OnPropertyChanged(nameof(Cover));
+        OnPropertyChanged(nameof(Hero));
+        OnPropertyChanged(nameof(CoverStretch));
+        OnPropertyChanged(nameof(FavoriteVisibility));
+        OnPropertyChanged(nameof(LetterVisibility));
+    }
+
+    private void LoadImages()
+    {
+        Cover = Load(_record.CoverPath, 480);
+        Hero = Load(_record.HeroPath ?? _record.CoverPath, 1280);
+        CoverStretch = ImageSize.IsPortrait(_record.CoverPath) ? Stretch.UniformToFill : Stretch.Uniform;
+    }
+
+    private static BitmapImage? Load(string? path, int decodeWidth)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            return null;
+        var image = new BitmapImage
+        {
+            DecodePixelWidth = decodeWidth,
+            UriSource = new Uri(Path.GetFullPath(path)),
+        };
+        return image;
+    }
+}

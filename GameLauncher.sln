@@ -1,0 +1,28 @@
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "GameLauncher.Core", "src\GameLauncher.Core\GameLauncher.Core.csproj", "{6C2E1A40-9B1E-4F0A-8E5D-3A7B9C1D2E01}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "GameLauncher.App", "src\GameLauncher.App\GameLauncher.App.csproj", "{7D3F2B51-AC2F-405B-9F6E-4B8C0D2E3F12}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "GameLauncher.Core.Tests", "tests\GameLauncher.Core.Tests\GameLauncher.Core.Tests.csproj", "{8E403C62-BD30-416C-A07F-5C9D1E3F4023}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|x64 = Debug|x64
+		Release|x64 = Release|x64
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{6C2E1A40-9B1E-4F0A-8E5D-3A7B9C1D2E01}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{6C2E1A40-9B1E-4F0A-8E5D-3A7B9C1D2E01}.Debug|x64.Build.0 = Debug|Any CPU
+		{6C2E1A40-9B1E-4F0A-8E5D-3A7B9C1D2E01}.Release|x64.ActiveCfg = Release|Any CPU
+		{6C2E1A40-9B1E-4F0A-8E5D-3A7B9C1D2E01}.Release|x64.Build.0 = Release|Any CPU
+		{7D3F2B51-AC2F-405B-9F6E-4B8C0D2E3F12}.Debug|x64.ActiveCfg = Debug|x64
+		{7D3F2B51-AC2F-405B-9F6E-4B8C0D2E3F12}.Debug|x64.Build.0 = Debug|x64
+		{7D3F2B51-AC2F-405B-9F6E-4B8C0D2E3F12}.Release|x64.ActiveCfg = Release|x64
+		{7D3F2B51-AC2F-405B-9F6E-4B8C0D2E3F12}.Release|x64.Build.0 = Release|x64
+		{8E403C62-BD30-416C-A07F-5C9D1E3F4023}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{8E403C62-BD30-416C-A07F-5C9D1E3F4023}.Debug|x64.Build.0 = Debug|Any CPU
+		{8E403C62-BD30-416C-A07F-5C9D1E3F4023}.Release|x64.ActiveCfg = Release|Any CPU
+		{8E403C62-BD30-416C-A07F-5C9D1E3F4023}.Release|x64.Build.0 = Release|Any CPU
+	EndGlobalSection
+EndGlobal

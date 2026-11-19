@@ -1,0 +1,50 @@
+using GameLauncher.Core.Data;
+using GameLauncher.Core.Launching;
+using GameLauncher.Core.Metadata;
+using GameLauncher.Core.Scanning;
+using Microsoft.UI.Xaml;
+
+namespace GameLauncher;
+
+public partial class App : Application
+{
+    public static Window Window { get; private set; } = null!;
+    public static LibraryRepository Library { get; private set; } = null!;
+    public static ScanService Scanner { get; private set; } = null!;
+    public static LaunchService Launcher { get; private set; } = null!;
+    public static SteamMetadataClient Metadata { get; private set; } = null!;
+
+    public App()
+    {
+        UnhandledException += (_, args) => WriteCrash(args.Exception);
+        InitializeComponent();
+
+        var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GameLauncher");
+        Directory.CreateDirectory(root);
+        Library = new LibraryRepository(Path.Combine(root, "library.db"));
+        Library.Initialize();
+        LibraryMaintenance.Repair(Library);
+        Scanner = new ScanService();
+        Launcher = new LaunchService(Library);
+        Metadata = new SteamMetadataClient(Path.Combine(root, "covers"));
+    }
+
+    protected override void OnLaunched(LaunchActivatedEventArgs args)
+    {
+        Window = new MainWindow();
+        Window.Activate();
+    }
+
+    private static void WriteCrash(Exception exception)
+    {
+        try
+        {
+            var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GameLauncher");
+            Directory.CreateDirectory(root);
+            File.WriteAllText(Path.Combine(root, "crash.log"), exception.ToString());
+        }
+        catch (IOException)
+        {
+        }
+    }
+}

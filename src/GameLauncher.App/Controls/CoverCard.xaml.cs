@@ -1,0 +1,35 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
+
+namespace GameLauncher.Controls;
+
+public sealed partial class CoverCard : UserControl
+{
+    public CoverCard() => InitializeComponent();
+
+    private void OnEntered(object sender, PointerRoutedEventArgs e) => Animate(1.045, -8);
+
+    private void OnExited(object sender, PointerRoutedEventArgs e) => Animate(1, 0);
+
+    private void Animate(double scale, double y)
+    {
+        var duration = new Duration(TimeSpan.FromMilliseconds(170));
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var board = new Storyboard();
+        board.Children.Add(Move(nameof(CompositeTransform.ScaleX), scale, duration, ease));
+        board.Children.Add(Move(nameof(CompositeTransform.ScaleY), scale, duration, ease));
+        board.Children.Add(Move(nameof(CompositeTransform.TranslateY), y, duration, ease));
+        board.Begin();
+    }
+
+    private DoubleAnimation Move(string property, double to, Duration duration, EasingFunctionBase ease)
+    {
+        var animation = new DoubleAnimation { To = to, Duration = duration, EasingFunction = ease };
+        Storyboard.SetTarget(animation, Lift);
+        Storyboard.SetTargetProperty(animation, property);
+        return animation;
+    }
+}
