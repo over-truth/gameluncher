@@ -50,6 +50,7 @@ public sealed partial class LibraryPage : Page
         }
 
         RebuildFolderFilter();
+        RefreshGenreFilters();
         ApplyFilter();
         if (selected is Guid id)
         {
@@ -72,7 +73,16 @@ public sealed partial class LibraryPage : Page
         var vm = _all.FirstOrDefault(item => item.Record.Id == record.Id);
         if (vm is null)
             return;
+        var genreChanged = vm.Record.Genre != record.Genre;
         vm.Refresh(record);
+        if (genreChanged)
+            RefreshGenreFilters();
+        if (genreChanged && FilterGenreBox.SelectedItem is GenreFilter { Genre: { } filtered } && vm.Record.Genre != filtered)
+        {
+            ApplyFilter();
+            return;
+        }
+
         if (!ReferenceEquals(Current, vm))
             return;
         HeroTitle.Text = vm.Title;
@@ -225,6 +235,25 @@ public sealed partial class LibraryPage : Page
         _suspend = true;
         FilterFolderBox.ItemsSource = choices;
         FilterFolderBox.SelectedItem = choices.FirstOrDefault(choice => choice.Id == previous) ?? choices[0];
+        _suspend = false;
+    }
+
+    private void RefreshGenreFilters()
+    {
+        var selected = (FilterGenreBox.SelectedItem as GenreFilter)?.Genre;
+        var counts = _all
+            .GroupBy(item => item.Record.Genre)
+            .ToDictionary(group => group.Key, group => group.Count());
+        var filters = new List<GenreFilter> { new(null, $"全部类型 ({_all.Count})") };
+        foreach (var option in Labels.AllGenres)
+        {
+            counts.TryGetValue(option.Genre, out var count);
+            filters.Add(new(option.Genre, $"{option.Name} ({count})"));
+        }
+
+        _suspend = true;
+        FilterGenreBox.ItemsSource = filters;
+        FilterGenreBox.SelectedItem = filters.FirstOrDefault(filter => Nullable.Equals(filter.Genre, selected)) ?? filters[0];
         _suspend = false;
     }
 
@@ -467,6 +496,9 @@ public sealed partial class LibraryPage : Page
         if (fresh is not null)
             Current.Refresh(fresh);
         HeroMeta.Text = Current.HeroSubtitle;
+        RefreshGenreFilters();
+        if (FilterGenreBox.SelectedItem is GenreFilter { Genre: { } filtered } && filtered != option.Genre)
+            ApplyFilter();
     }
 
     private void OnProfileChanged(object sender, SelectionChangedEventArgs e)

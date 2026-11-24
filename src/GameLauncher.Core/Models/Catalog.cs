@@ -13,23 +13,15 @@ public enum GamePlatform
 public enum Genre
 {
     Uncategorized = 0,
-    Fps = 1,
-    Tps = 2,
-    Action = 3,
-    Arpg = 4,
-    Rpg = 5,
-    Strategy = 6,
-    Tactics = 7,
-    ManagementSim = 8,
-    LifeSim = 9,
-    Adventure = 10,
-    Survival = 11,
-    Racing = 12,
-    Sports = 13,
-    Card = 14,
-    Rhythm = 15,
-    Horror = 16,
-    Casual = 17,
+    Shooter = 1,
+    Action = 2,
+    RolePlaying = 3,
+    Strategy = 4,
+    Simulation = 5,
+    Adventure = 6,
+    Sports = 7,
+    Casual = 8,
+    Survival = 9,
 }
 
 public enum LaunchKind

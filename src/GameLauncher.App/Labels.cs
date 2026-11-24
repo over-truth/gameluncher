@@ -6,23 +6,15 @@ public static class Labels
 {
     public static string GenreName(Genre genre) => genre switch
     {
-        Genre.Fps => "FPS",
-        Genre.Tps => "TPS",
-        Genre.Action => "动作格斗",
-        Genre.Arpg => "ARPG",
-        Genre.Rpg => "RPG",
+        Genre.Shooter => "射击",
+        Genre.Action => "动作",
+        Genre.RolePlaying => "角色扮演",
         Genre.Strategy => "策略",
-        Genre.Tactics => "战棋",
-        Genre.ManagementSim => "模拟经营",
-        Genre.LifeSim => "模拟养成",
-        Genre.Adventure => "冒险解谜",
-        Genre.Survival => "生存沙盒",
-        Genre.Racing => "竞速",
-        Genre.Sports => "体育",
-        Genre.Card => "卡牌",
-        Genre.Rhythm => "音乐节奏",
-        Genre.Horror => "恐怖",
+        Genre.Simulation => "模拟",
+        Genre.Adventure => "冒险",
+        Genre.Sports => "竞速体育",
         Genre.Casual => "休闲",
+        Genre.Survival => "生存",
         _ => "未分类",
     };
 
@@ -61,8 +53,22 @@ public static class Labels
         return $"上次 {local:yyyy-MM-dd}";
     }
 
+    public static IReadOnlyList<Genre> GenreOrder { get; } =
+    [
+        Genre.Shooter,
+        Genre.Action,
+        Genre.RolePlaying,
+        Genre.Strategy,
+        Genre.Simulation,
+        Genre.Adventure,
+        Genre.Sports,
+        Genre.Casual,
+        Genre.Survival,
+        Genre.Uncategorized,
+    ];
+
     public static IReadOnlyList<GenreOption> AllGenres { get; } =
-        Enum.GetValues<Genre>().Select(genre => new GenreOption(genre, GenreName(genre))).ToArray();
+        GenreOrder.Select(genre => new GenreOption(genre, GenreName(genre))).ToArray();
 
     public static IReadOnlyList<GenreFilter> GenreFilters { get; } =
         new GenreFilter[] { new(null, "全部类型") }.Concat(AllGenres.Select(option => new GenreFilter(option.Genre, option.Name))).ToArray();

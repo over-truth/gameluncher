@@ -60,7 +60,52 @@ public sealed class LibraryRepository
                 """;
             command.ExecuteNonQuery();
             EnsureColumn(connection, "games", "folder", "TEXT");
+            MigrateGenres(connection);
         }
+    }
+
+    private static void MigrateGenres(SqliteConnection connection)
+    {
+        using var versionCommand = connection.CreateCommand();
+        versionCommand.CommandText = "PRAGMA user_version";
+        var version = Convert.ToInt32(versionCommand.ExecuteScalar());
+        if (version >= 2)
+            return;
+
+        using var transaction = connection.BeginTransaction();
+        var rows = new List<(string Id, string Title, int Legacy)>();
+        using (var read = connection.CreateCommand())
+        {
+            read.Transaction = transaction;
+            read.CommandText = "SELECT id, title, genre FROM games";
+            using var reader = read.ExecuteReader();
+            while (reader.Read())
+                rows.Add((reader.GetString(0), reader.GetString(1), reader.GetInt32(2)));
+        }
+
+        using (var update = connection.CreateCommand())
+        {
+            update.Transaction = transaction;
+            update.CommandText = "UPDATE games SET genre = $genre WHERE id = $id";
+            var genreParameter = update.Parameters.Add("$genre", SqliteType.Integer);
+            var idParameter = update.Parameters.Add("$id", SqliteType.Text);
+            foreach (var row in rows)
+            {
+                var classified = GenreMapper.FromTitle(row.Title);
+                genreParameter.Value = (int)(classified == Genre.Uncategorized ? GenreMapper.FromLegacy(row.Legacy) : classified);
+                idParameter.Value = row.Id;
+                update.ExecuteNonQuery();
+            }
+        }
+
+        using (var mark = connection.CreateCommand())
+        {
+            mark.Transaction = transaction;
+            mark.CommandText = "PRAGMA user_version = 2";
+            mark.ExecuteNonQuery();
+        }
+
+        transaction.Commit();
     }
 
     public void UpdateTitle(Guid id, string title)
@@ -121,6 +166,12 @@ public sealed class LibraryRepository
     public LibraryAddResult AddOrUpgrade(DetectedGame detected, Genre? genreOverride = null)
     {
         var genre = genreOverride ?? detected.Genre;
+        if (genreOverride is null && genre == Genre.Uncategorized)
+        {
+            var guessed = GenreMapper.FromTitle(detected.Title);
+            if (guessed != Genre.Uncategorized)
+                genre = guessed;
+        }
         var install = PathNormalizer.Normalize(detected.InstallPath);
         lock (_gate)
         {

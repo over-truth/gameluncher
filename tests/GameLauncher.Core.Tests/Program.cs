@@ -1,4 +1,5 @@
 using GameLauncher.Core.Data;
+using Microsoft.Data.Sqlite;
 using GameLauncher.Core.Launching;
 using GameLauncher.Core.Metadata;
 using GameLauncher.Core.Models;
@@ -46,13 +47,55 @@ var state = VdfParser.Parse(manifest).Child("AppState");
 Check(state?.Get("appid") == "730" && state.Get("name") == "Say \"hi\"", "vdf comment and escape");
 
 Check(GenreMapper.FromLabels(["Action", "Indie"]) == Genre.Action, "indie is not a genre");
-Check(GenreMapper.FromLabels(["Action", "First-Person Shooter"]) == Genre.Fps, "fps wins over action");
-Check(GenreMapper.FromLabels(["动作角色扮演", "动作"]) == Genre.Arpg, "arpg wins over action");
-Check(GenreMapper.FromLabels(["角色扮演"]) == Genre.Rpg, "rpg");
+Check(GenreMapper.FromLabels(["Action", "First-Person Shooter"]) == Genre.Shooter, "fps wins over action");
+Check(GenreMapper.FromLabels(["动作角色扮演", "动作"]) == Genre.RolePlaying, "action rpg stays role-playing");
+Check(GenreMapper.FromLabels(["角色扮演"]) == Genre.RolePlaying, "rpg");
 Check(GenreMapper.FromLabels(["策略"]) == Genre.Strategy, "strategy");
-Check(GenreMapper.FromLabels(["模拟"]) == Genre.ManagementSim, "simulation maps to management");
-Check(GenreMapper.FromLabels(["战棋"]) == Genre.Tactics, "tactics");
-Check(GenreMapper.FromLabels(["模拟养成"]) == Genre.LifeSim, "life sim");
+Check(GenreMapper.FromLabels(["模拟"]) == Genre.Simulation, "simulation");
+Check(GenreMapper.FromLabels(["战棋"]) == Genre.Strategy, "tactics folds into strategy");
+Check(GenreMapper.FromLabels(["模拟养成"]) == Genre.Simulation, "life sim folds into simulation");
+Check(GenreMapper.FromLabels(["Card Game", "Strategy"]) == Genre.Casual, "card wins over strategy");
+Check(GenreMapper.FromLabels(["Racing"]) == Genre.Sports, "racing folds into sports");
+Check(GenreMapper.FromLabels(["Horror", "Adventure"]) == Genre.Survival, "horror folds into survival");
+Check(GenreMapper.FromLabels(["MOBA"]) == Genre.Strategy, "moba folds into strategy");
+Check(Enum.GetValues<Genre>().Length == 10, "ten genres");
+
+(string Title, Genre Genre)[] titled =
+[
+    ("9DM Far Cry 4", Genre.Shooter),
+    ("9DM Far Cry 5", Genre.Shooter),
+    ("9DM Super Seducer 3", Genre.Simulation),
+    ("Arise", Genre.RolePlaying),
+    ("BlackDesert", Genre.RolePlaying),
+    ("Bloody Spell", Genre.Action),
+    ("Expedition 33", Genre.RolePlaying),
+    ("FIFA 23", Genre.Sports),
+    ("Fallen Doll", Genre.Simulation),
+    ("Fallen Doll Operation Lovecraft", Genre.Simulation),
+    ("ForzaHorizon5", Genre.Sports),
+    ("GTAV", Genre.Action),
+    ("MilkMan", Genre.Simulation),
+    ("Mirror", Genre.Casual),
+    ("Noobs Want to Live", Genre.Survival),
+    ("One Piece Pirate Warriors 4", Genre.Action),
+    ("Paralogue", Genre.Simulation),
+    ("Romance of the Three Kingdoms 13", Genre.Strategy),
+    ("SecondExtinction", Genre.Shooter),
+    ("Sekiro", Genre.Action),
+    ("SkyrimSE", Genre.RolePlaying),
+    ("Super Seducer CHS 2 0", Genre.Simulation),
+    ("The Witcher 3 - Wild Hunt", Genre.RolePlaying),
+    ("ThornSin v0 4 5", Genre.Action),
+    ("地下城与勇士：创新世纪", Genre.Action),
+    ("穿越火线", Genre.Shooter),
+    ("纳迪亚之宝", Genre.Adventure),
+    ("英雄联盟", Genre.Strategy),
+];
+foreach (var (title, genre) in titled)
+    Check(GenreMapper.FromTitle(title) == genre, $"title {title}");
+Check(GenreMapper.FromLegacy(14) == Genre.Casual, "legacy card");
+Check(GenreMapper.FromLegacy(8) == Genre.Simulation, "legacy management");
+Check(GenreMapper.FromLegacy(1) == Genre.Shooter, "legacy fps");
 
 Check(PlatformLaunch.SteamArguments("730", null) == "-applaunch 730", "steam args");
 Check(PlatformLaunch.SteamArguments("730", " -windowed ") == "-applaunch 730 -windowed", "steam extra args");
@@ -179,7 +222,7 @@ try
         InstallPath = matched,
         ExecutablePath = Path.Combine(matched, "SkyQuest.exe"),
         Confidence = DetectionConfidence.High,
-    }, Genre.Rpg);
+    }, Genre.RolePlaying);
     var again = repository.AddOrUpgrade(new DetectedGame
     {
         Title = "SkyQuest",
@@ -190,9 +233,9 @@ try
     });
     var stored = repository.ListGames().Single();
     Check(added == LibraryAddResult.Added && again == LibraryAddResult.Updated, "repository add then upgrade");
-    Check(stored.Platform == GamePlatform.Steam && stored.PlatformAppId == "55" && stored.Genre == Genre.Rpg, "upgrade keeps genre and fills app id");
+    Check(stored.Platform == GamePlatform.Steam && stored.PlatformAppId == "55" && stored.Genre == Genre.RolePlaying, "upgrade keeps genre and fills app id");
     Check(stored.Profiles.Count(profile => profile.IsDefault) == 1, "stored profile has one default");
-    repository.UpdateGenre(stored.Id, Genre.Fps);
+    repository.UpdateGenre(stored.Id, Genre.Shooter);
     repository.UpdateTitle(stored.Id, "Sky Quest");
     repository.UpdateFolder(stored.Id, "角色扮演");
     var named = repository.Get(stored.Id)!;
@@ -202,7 +245,7 @@ try
     repository.MarkLaunched(stored.Id);
     repository.AddPlayTime(stored.Id, 40);
     var played = repository.Get(stored.Id)!;
-    Check(played.Genre == Genre.Fps && played.LastPlayedAt is not null && played.PlayTimeSeconds == 40, "genre and play time");
+    Check(played.Genre == Genre.Shooter && played.LastPlayedAt is not null && played.PlayTimeSeconds == 40, "genre and play time");
     var profile = played.Profiles[0];
     profile.Arguments = "-windowed";
     profile.Name = "窗口";
@@ -212,6 +255,47 @@ try
     Check(repository.ListRoots().Count == 1, "scan root saved");
     repository.DeleteGame(stored.Id);
     Check(repository.ListGames().Count == 0, "delete game");
+
+    var legacyPath = Path.Combine(root, "legacy.db");
+    using (var connection = new SqliteConnection($"Data Source={legacyPath}"))
+    {
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText =
+            """
+            CREATE TABLE games (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                platform INTEGER NOT NULL,
+                genre INTEGER NOT NULL,
+                install_path TEXT NOT NULL,
+                executable_path TEXT,
+                working_directory TEXT,
+                platform_app_id TEXT,
+                cover_path TEXT,
+                hero_path TEXT,
+                added_at TEXT NOT NULL,
+                last_played_at TEXT,
+                play_time_seconds INTEGER NOT NULL DEFAULT 0,
+                is_favorite INTEGER NOT NULL DEFAULT 0,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                folder TEXT
+            );
+            """;
+        command.ExecuteNonQuery();
+        InsertLegacy(connection, "Far Cry 4", 14, Path.Combine(root, "fc"));
+        InsertLegacy(connection, "Cities", 8, Path.Combine(root, "cities"));
+        InsertLegacy(connection, "Old Shooter", 1, Path.Combine(root, "shoot"));
+    }
+
+    var legacy = new LibraryRepository(legacyPath);
+    legacy.Initialize();
+    var migrated = legacy.ListGames().ToDictionary(game => game.Title);
+    Check(migrated["Far Cry 4"].Genre == Genre.Shooter, "title reclass beats a stale card tag");
+    Check(migrated["Cities"].Genre == Genre.Simulation, "legacy management becomes simulation");
+    Check(migrated["Old Shooter"].Genre == Genre.Shooter, "legacy fps becomes shooter");
+    legacy.Initialize();
+    Check(legacy.ListGames().Single(game => game.Title == "Cities").Genre == Genre.Simulation, "migration does not run twice");
 }
 finally
 {
@@ -255,4 +339,20 @@ static void WriteExe(string path, int bytes)
 {
     using var stream = File.Create(path);
     stream.SetLength(bytes);
+}
+
+static void InsertLegacy(SqliteConnection connection, string title, int genre, string path)
+{
+    using var insert = connection.CreateCommand();
+    insert.CommandText =
+        """
+        INSERT INTO games (id, title, platform, genre, install_path, added_at)
+        VALUES ($id, $title, 5, $genre, $path, $added)
+        """;
+    insert.Parameters.AddWithValue("$id", Guid.NewGuid().ToString("D"));
+    insert.Parameters.AddWithValue("$title", title);
+    insert.Parameters.AddWithValue("$genre", genre);
+    insert.Parameters.AddWithValue("$path", path);
+    insert.Parameters.AddWithValue("$added", DateTimeOffset.Now.ToString("O"));
+    insert.ExecuteNonQuery();
 }

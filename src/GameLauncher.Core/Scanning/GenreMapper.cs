@@ -11,46 +11,76 @@ public static class GenreMapper
             .Select(label => label.Trim())
             .ToArray();
 
-        if (Has(values, "first-person shooter", "fps", "第一人称射击"))
-            return Genre.Fps;
-        if (Has(values, "third-person shooter", "tps", "第三人称射击"))
-            return Genre.Tps;
-        if (Has(values, "action rpg", "arpg", "hack and slash", "hack & slash", "动作角色扮演"))
-            return Genre.Arpg;
-        if (Has(values, "turn-based tactics", "tactical rpg", "tactics", "战棋"))
-            return Genre.Tactics;
-        if (Has(values, "life sim", "dating sim", "raising sim", "模拟养成", "养成"))
-            return Genre.LifeSim;
-        if (Has(values, "city builder", "management", "模拟经营"))
-            return Genre.ManagementSim;
-        if (Has(values, "card game", "deckbuilder", "deck building", "卡牌"))
-            return Genre.Card;
-        if (Has(values, "rhythm", "音乐节奏", "节奏"))
-            return Genre.Rhythm;
-        if (Has(values, "horror", "恐怖"))
-            return Genre.Horror;
-        if (Has(values, "survival", "sandbox", "生存", "沙盒"))
-            return Genre.Survival;
-        if (Has(values, "fighting", "格斗"))
-            return Genre.Action;
-        if (Has(values, "rpg", "角色扮演"))
-            return Genre.Rpg;
-        if (Has(values, "strategy", "策略"))
-            return Genre.Strategy;
-        if (Has(values, "racing", "竞速"))
-            return Genre.Racing;
-        if (Has(values, "sports", "体育"))
+        if (Has(values, "first-person shooter", "third-person shooter", "fps", "tps", "第一人称射击", "第三人称射击", "shooter", "射击"))
+            return Genre.Shooter;
+        if (Has(values, "racing", "竞速", "sports", "体育"))
             return Genre.Sports;
-        if (Has(values, "puzzle", "adventure", "冒险", "解谜"))
-            return Genre.Adventure;
-        if (Has(values, "simulation", "模拟"))
-            return Genre.ManagementSim;
-        if (Has(values, "casual", "休闲"))
+        if (Has(values, "survival", "horror", "生存", "恐怖", "sandbox", "沙盒"))
+            return Genre.Survival;
+        if (Has(values, "card game", "deckbuilder", "deck building", "卡牌", "rhythm", "音乐节奏", "节奏", "match-3", "match 3", "三消", "casual", "休闲"))
             return Genre.Casual;
-        if (Has(values, "action", "动作", "shooter", "射击"))
+        if (Has(values, "life sim", "dating sim", "raising sim", "模拟养成", "养成", "city builder", "management", "模拟经营", "simulation", "模拟"))
+            return Genre.Simulation;
+        if (Has(values, "moba", "multiplayer online battle arena", "turn-based tactics", "tactical", "tactics", "战棋", "strategy", "策略"))
+            return Genre.Strategy;
+        if (Has(values, "role-playing", "role playing", "rpg", "角色扮演", "jrpg"))
+            return Genre.RolePlaying;
+        if (Has(values, "fighting", "格斗", "hack and slash", "hack & slash", "souls-like", "soulslike", "动作"))
+            return Genre.Action;
+        if (Has(values, "puzzle", "adventure", "冒险", "解谜", "visual novel", "视觉小说"))
+            return Genre.Adventure;
+        if (Has(values, "action"))
             return Genre.Action;
         return Genre.Uncategorized;
     }
+
+    public static Genre FromTitle(string? title)
+    {
+        if (string.IsNullOrWhiteSpace(title))
+            return Genre.Uncategorized;
+
+        var text = title.Trim().ToLowerInvariant();
+        var compact = Compact(text);
+
+        if (HasText(text, compact, "far cry", "farcry", "穿越火线", "crossfire", "second extinction", "secondextinction"))
+            return Genre.Shooter;
+        if (HasText(text, compact, "forza", "fifa"))
+            return Genre.Sports;
+        if (HasText(text, compact, "noobs want to live", "noobswanttolive"))
+            return Genre.Survival;
+        if (compact is "mirror")
+            return Genre.Casual;
+        if (HasText(text, compact, "super seducer", "superseducer", "milkman", "fallen doll", "fallendoll", "paralogue"))
+            return Genre.Simulation;
+        if (HasText(text, compact, "纳迪亚", "treasure of nadia"))
+            return Genre.Adventure;
+        if (HasText(text, compact, "romance of the three kingdoms", "三国志", "英雄联盟", "league of legends"))
+            return Genre.Strategy;
+        if (HasText(text, compact, "witcher", "skyrim", "black desert", "blackdesert", "expedition 33", "tales of arise") || compact is "arise")
+            return Genre.RolePlaying;
+        if (HasText(text, compact, "bloody spell", "pirate warriors", "sekiro", "地下城与勇士", "thornsin", "grand theft auto") || compact is "gtav" or "gta5")
+            return Genre.Action;
+        return Genre.Uncategorized;
+    }
+
+    // Values stored before genres were folded into the current set:
+    // 1 FPS, 2 TPS, 3 Action, 4 ARPG, 5 RPG, 6 Strategy, 7 Tactics,
+    // 8 Management, 9 Life sim, 10 Adventure, 11 Survival, 12 Racing,
+    // 13 Sports, 14 Card, 15 Rhythm, 16 Horror, 17 Casual.
+    public static Genre FromLegacy(int value) => value switch
+    {
+        0 => Genre.Uncategorized,
+        1 or 2 => Genre.Shooter,
+        3 or 4 => Genre.Action,
+        5 => Genre.RolePlaying,
+        6 or 7 => Genre.Strategy,
+        8 or 9 => Genre.Simulation,
+        10 => Genre.Adventure,
+        11 or 16 => Genre.Survival,
+        12 or 13 => Genre.Sports,
+        14 or 15 or 17 => Genre.Casual,
+        _ => Genre.Uncategorized,
+    };
 
     private static bool Has(IReadOnlyList<string> labels, params string[] keys)
     {
@@ -64,5 +94,32 @@ public static class GenreMapper
         }
 
         return false;
+    }
+
+    private static bool HasText(string text, string compact, params string[] keys)
+    {
+        foreach (var key in keys)
+        {
+            if (text.Contains(key, StringComparison.OrdinalIgnoreCase))
+                return true;
+            var folded = Compact(key);
+            if (folded.Length >= 4 && compact.Contains(folded, StringComparison.Ordinal))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static string Compact(string value)
+    {
+        var buffer = new char[value.Length];
+        var count = 0;
+        foreach (var ch in value)
+        {
+            if (char.IsLetterOrDigit(ch))
+                buffer[count++] = char.ToLowerInvariant(ch);
+        }
+
+        return new string(buffer, 0, count);
     }
 }

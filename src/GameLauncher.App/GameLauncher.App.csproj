@@ -33,4 +33,13 @@
   <ItemGroup>
     <ProjectReference Include="..\GameLauncher.Core\GameLauncher.Core.csproj" />
   </ItemGroup>
+
+  <Target Name="LinkStableLaunch" AfterTargets="Build">
+    <PropertyGroup>
+      <StableLaunchDir>$(MSBuildProjectDirectory)\..\..\launch</StableLaunchDir>
+      <StableLaunchTarget>$([System.IO.Path]::GetFullPath('$(TargetDir)').TrimEnd('\'))</StableLaunchTarget>
+    </PropertyGroup>
+    <!-- One fixed path for shortcuts. Rebuilding replaces the program behind it. -->
+    <Exec Command="cmd /c rmdir &quot;$(StableLaunchDir)&quot; 2&gt;nul &amp; mklink /J &quot;$(StableLaunchDir)&quot; &quot;$(StableLaunchTarget)&quot;" IgnoreExitCode="true" />
+  </Target>
 </Project>

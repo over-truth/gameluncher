@@ -1,4 +1,5 @@
 using GameLauncher.Core.Models;
+using GameLauncher.Core.Scanning;
 
 namespace GameLauncher.ViewModels;
 
@@ -10,7 +11,8 @@ public sealed class DetectedItem : Observable
     {
         Game = game;
         _checked = game.Confidence == DetectionConfidence.High;
-        SelectedGenre = Labels.AllGenres.First(option => option.Genre == game.Genre);
+        var genre = game.Genre == Genre.Uncategorized ? GenreMapper.FromTitle(game.Title) : game.Genre;
+        SelectedGenre = Labels.AllGenres.First(option => option.Genre == genre);
     }
 
     public DetectedGame Game { get; }

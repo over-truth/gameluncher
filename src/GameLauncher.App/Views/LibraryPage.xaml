@@ -48,7 +48,7 @@
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                 <TextBox x:Name="SearchBox" Width="220" PlaceholderText="搜索游戏" TextChanged="OnSearchChanged" />
-                <ComboBox x:Name="FilterGenreBox" Width="140" DisplayMemberPath="Name" SelectionChanged="OnFilterChanged" />
+                <ComboBox x:Name="FilterGenreBox" Width="188" DisplayMemberPath="Name" SelectionChanged="OnFilterChanged" />
                 <ComboBox x:Name="FilterFolderBox" Width="140" DisplayMemberPath="Name" SelectionChanged="OnFilterChanged" />
                 <ComboBox x:Name="SortBox" Width="130" DisplayMemberPath="Name" SelectionChanged="OnFilterChanged" />
                 <Button x:Name="HallButton" Content="展厅" Style="{StaticResource QuietButton}" Click="ShowHall" />
