@@ -1,10 +1,14 @@
 using Microsoft.UI;
+using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Graphics;
+using Windows.System;
 using Windows.UI;
+using Windows.UI.Core;
 
 namespace GameLauncher;
 
@@ -18,7 +22,17 @@ public sealed partial class MainWindow : Window
         SetTitleBar(DragRegion);
         StyleCaption();
         RootFrame.Navigated += (_, args) => Highlight(args.SourcePageType);
+        RootHost.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(OnRootKey), true);
         RootFrame.Navigate(typeof(Views.LibraryPage));
+    }
+
+    private void OnRootKey(object sender, KeyRoutedEventArgs e)
+    {
+        if (RootFrame.Content is not Views.LibraryPage page)
+            return;
+        var ctrl = (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control) & CoreVirtualKeyStates.Down) == CoreVirtualKeyStates.Down;
+        if (page.HandleKey(e.Key, ctrl))
+            e.Handled = true;
     }
 
     private void ShowLibrary(object sender, RoutedEventArgs e) => Go(typeof(Views.LibraryPage));

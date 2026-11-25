@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Diagnostics;
 using GameLauncher;
 using GameLauncher.Core.Launching;
@@ -7,7 +8,9 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage.Pickers;
+using Windows.System;
 using WinRT.Interop;
 
 namespace GameLauncher.Views;
@@ -15,24 +18,85 @@ namespace GameLauncher.Views;
 public sealed partial class LibraryPage : Page
 {
     private readonly List<GameItemViewModel> _all = [];
-    private List<GameItemViewModel> _shown = [];
+    private readonly ObservableCollection<GameItemViewModel> _shown = [];
     private bool _hall = true;
+    private bool _favoritesOnly;
     private bool _suspend;
     private CancellationTokenSource? _enrich;
 
     public LibraryPage()
     {
         InitializeComponent();
+        FilterPlatformBox.ItemsSource = Labels.PlatformFilters;
+        FilterPlatformBox.SelectedIndex = 0;
         FilterGenreBox.ItemsSource = Labels.GenreFilters;
         FilterGenreBox.SelectedIndex = 0;
-        FilterFolderBox.ItemsSource = new[] { new FolderChoice("all", "全部文件夹") };
-        FilterFolderBox.SelectedIndex = 0;
         SortBox.ItemsSource = Labels.Sorts;
         SortBox.SelectedIndex = 0;
         GameGenreBox.ItemsSource = Labels.AllGenres;
         KindBox.ItemsSource = Labels.LaunchKinds;
-        Loaded += (_, _) => Reload();
-        Unloaded += (_, _) => _enrich?.Cancel();
+        FavoriteFilterButton.Opacity = 0.55;
+        Covers.ItemsSource = _shown;
+        Filmstrip.ItemsSource = _shown;
+        Loaded += (_, _) =>
+        {
+            App.Launcher.ActivityChanged += OnActivity;
+            Reload();
+        };
+        Unloaded += (_, _) =>
+        {
+            App.Launcher.ActivityChanged -= OnActivity;
+            _enrich?.Cancel();
+        };
+    }
+
+    public bool HandleKey(VirtualKey key, bool ctrl)
+    {
+        if (ctrl && key == VirtualKey.F)
+        {
+            SearchBox.Focus(FocusState.Keyboard);
+            SearchBox.SelectAll();
+            return true;
+        }
+
+        if (key == VirtualKey.Escape)
+        {
+            if (DetailPane.Visibility == Visibility.Visible)
+            {
+                DetailPane.Visibility = Visibility.Collapsed;
+                return true;
+            }
+
+            if (SearchBox.Text.Length > 0)
+            {
+                SearchBox.Text = "";
+                return true;
+            }
+
+            return false;
+        }
+
+        if (FocusManager.GetFocusedElement(XamlRoot) is TextBox or ComboBox)
+            return false;
+
+        if (key == VirtualKey.Enter)
+        {
+            if (Current is null)
+                return false;
+            _ = PlayOrLocate(Current);
+            return true;
+        }
+
+        if (!_hall || _shown.Count == 0 || key is not (VirtualKey.Left or VirtualKey.Right))
+            return false;
+
+        var index = Current is null ? 0 : _shown.IndexOf(Current);
+        if (index < 0)
+            index = 0;
+        index = key == VirtualKey.Right ? Math.Min(_shown.Count - 1, index + 1) : Math.Max(0, index - 1);
+        Filmstrip.SelectedItem = _shown[index];
+        Filmstrip.ScrollIntoView(_shown[index]);
+        return true;
     }
 
     private GameItemViewModel? Current => Filmstrip.SelectedItem as GameItemViewModel;
@@ -43,13 +107,14 @@ public sealed partial class LibraryPage : Page
         _all.Clear();
         foreach (var record in App.Library.ListGames())
         {
-            var vm = new GameItemViewModel(record);
+            if (record.IsHidden)
+                continue;
+            var vm = new GameItemViewModel(record) { IsRunning = App.Launcher.IsRunning(record.Id) };
             vm.OpenCommand = new RelayCommand(() => Open(vm));
-            vm.PlayCommand = new RelayCommand(() => _ = Play(vm));
+            vm.PlayCommand = new RelayCommand(() => _ = PlayOrLocate(vm));
             _all.Add(vm);
         }
 
-        RebuildFolderFilter();
         RefreshGenreFilters();
         ApplyFilter();
         if (selected is Guid id)
@@ -87,6 +152,10 @@ public sealed partial class LibraryPage : Page
             return;
         HeroTitle.Text = vm.Title;
         HeroMeta.Text = vm.HeroSubtitle;
+        HeroSummary.Text = vm.Summary ?? "";
+        HeroSummary.Visibility = vm.SummaryVisibility;
+        LaunchButton.Content = vm.LaunchLabel;
+        LaunchButton.IsEnabled = vm.CanPlay;
         SetBackdrop(vm);
     }
 
@@ -103,13 +172,11 @@ public sealed partial class LibraryPage : Page
                 (item.Record.Folder?.Contains(text, StringComparison.OrdinalIgnoreCase) ?? false));
         }
 
-        if (FilterFolderBox.SelectedItem is FolderChoice { Id: "none" })
-            query = query.Where(item => string.IsNullOrWhiteSpace(item.Record.Folder));
-        else if (FilterFolderBox.SelectedItem is FolderChoice { Id: { } folderId } && folderId.StartsWith("folder:", StringComparison.Ordinal))
-        {
-            var folder = folderId["folder:".Length..];
-            query = query.Where(item => string.Equals(item.Record.Folder, folder, StringComparison.OrdinalIgnoreCase));
-        }
+        if (_favoritesOnly)
+            query = query.Where(item => item.Record.IsFavorite);
+
+        if (FilterPlatformBox.SelectedItem is PlatformFilter { Platform: { } platform })
+            query = query.Where(item => item.Record.Platform == platform);
 
         if (FilterGenreBox.SelectedItem is GenreFilter { Genre: { } genre })
             query = query.Where(item => item.Record.Genre == genre);
@@ -126,9 +193,12 @@ public sealed partial class LibraryPage : Page
             _ => query.OrderByDescending(item => item.Record.LastPlayedAt ?? DateTimeOffset.MinValue).ThenByDescending(item => item.Record.AddedAt),
         };
 
-        _shown = query.ToList();
-        Covers.ItemsSource = _shown;
-        Filmstrip.ItemsSource = _shown;
+        var next = query.ToList();
+        _suspend = true;
+        _shown.Clear();
+        foreach (var item in next)
+            _shown.Add(item);
+        _suspend = false;
         CountText.Text = _shown.Count == _all.Count
             ? $"{_all.Count} 个游戏"
             : $"{_shown.Count} / {_all.Count} 个游戏";
@@ -143,6 +213,12 @@ public sealed partial class LibraryPage : Page
         NoMatch.Visibility = noMatch ? Visibility.Visible : Visibility.Collapsed;
         HallView.Visibility = _hall && _shown.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         Covers.Visibility = !_hall && _shown.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        var reorder = !_hall && CanReorder;
+        Covers.CanReorderItems = reorder;
+        Covers.CanDragItems = reorder;
+        HintText.Text = reorder ? "拖动封面即可调整顺序。" : "";
+        HintText.Visibility = reorder ? Visibility.Visible : Visibility.Collapsed;
+        RebuildContinue();
         MarkViewButtons();
 
         if (!_hall || _shown.Count == 0)
@@ -175,6 +251,11 @@ public sealed partial class LibraryPage : Page
         HeroTitle.Text = vm.Title;
         HeroMeta.Text = vm.HeroSubtitle;
         FavoriteButton.Content = vm.Record.IsFavorite ? "已收藏" : "收藏";
+        LaunchButton.Content = vm.LaunchLabel;
+        LaunchButton.IsEnabled = vm.CanPlay;
+        MoreLaunchButton.Visibility = vm.MoreLaunchVisibility;
+        HeroSummary.Text = vm.Summary ?? "";
+        HeroSummary.Visibility = vm.SummaryVisibility;
         SetBackdrop(vm);
         GameGenreBox.SelectedItem = Labels.AllGenres.First(option => option.Genre == vm.Record.Genre);
         ProfileBox.ItemsSource = null;
@@ -204,6 +285,8 @@ public sealed partial class LibraryPage : Page
 
     private void OnFilmstripChanged(object sender, SelectionChangedEventArgs e)
     {
+        if (_suspend)
+            return;
         if (Current is GameItemViewModel vm)
             ShowHero(vm);
     }
@@ -212,30 +295,101 @@ public sealed partial class LibraryPage : Page
 
     private void OnFilterChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_suspend || SearchBox is null || FilterGenreBox.SelectedItem is null || FilterFolderBox.SelectedItem is null)
+        if (_suspend || SearchBox is null || FilterGenreBox.SelectedItem is null || FilterPlatformBox.SelectedItem is null)
             return;
         ApplyFilter();
     }
 
-    private void RebuildFolderFilter()
+    private void OnFavoritesFilter(object sender, RoutedEventArgs e)
     {
-        var previous = (FilterFolderBox.SelectedItem as FolderChoice)?.Id;
-        var choices = new List<FolderChoice>
+        _favoritesOnly = !_favoritesOnly;
+        FavoriteFilterButton.Opacity = _favoritesOnly ? 1 : 0.55;
+        ApplyFilter();
+    }
+
+    private bool CanReorder =>
+        !_favoritesOnly
+        && string.IsNullOrWhiteSpace(SearchBox.Text)
+        && FilterPlatformBox.SelectedItem is PlatformFilter { Platform: null }
+        && FilterGenreBox.SelectedItem is GenreFilter { Genre: null };
+
+    private bool IsFiltering => !CanReorder;
+
+    private void RebuildContinue()
+    {
+        if (IsFiltering || _all.Count == 0)
         {
-            new("all", "全部文件夹"),
-            new("none", "未归类"),
-        };
-        foreach (var name in _all
-                     .Select(item => item.Record.Folder)
-                     .Where(name => !string.IsNullOrWhiteSpace(name))
-                     .Distinct(StringComparer.CurrentCultureIgnoreCase)
-                     .OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase))
-            choices.Add(new("folder:" + name, name!));
+            ContinuePanel.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var recent = _all
+            .Where(item => item.Record.LastPlayedAt is not null)
+            .OrderByDescending(item => item.Record.LastPlayedAt)
+            .Take(8)
+            .ToList();
+        foreach (var favorite in _all.Where(item => item.Record.IsFavorite).OrderBy(item => item.Title, StringComparer.CurrentCultureIgnoreCase))
+        {
+            if (recent.Count >= 8)
+                break;
+            if (!recent.Contains(favorite))
+                recent.Add(favorite);
+        }
+
+        ContinuePanel.Visibility = recent.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        ContinueList.ItemsSource = recent;
+    }
+
+    private void OnContinueClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is GameItemViewModel vm)
+            Open(vm);
+    }
+
+    private void OnActivity(object? sender, LaunchActivity activity)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            var vm = _all.FirstOrDefault(item => item.Record.Id == activity.GameId);
+            if (vm is null)
+                return;
+            if (!activity.Running)
+            {
+                var fresh = App.Library.Get(vm.Record.Id);
+                if (fresh is not null)
+                    vm.Refresh(fresh);
+            }
+
+            vm.IsRunning = activity.Running;
+            if (ReferenceEquals(Current, vm))
+                ShowHero(vm);
+            RebuildContinue();
+        });
+    }
+
+    private void OnDragCompleted(ListViewBase sender, DragItemsCompletedEventArgs e)
+    {
+        if (e.DropResult != DataPackageOperation.Move || !CanReorder)
+            return;
+
+        var visible = _shown.Select(item => item.Record.Id).ToList();
+        var rest = _all
+            .Where(item => !visible.Contains(item.Record.Id))
+            .OrderBy(item => item.Record.SortOrder)
+            .ThenBy(item => item.Title, StringComparer.CurrentCultureIgnoreCase)
+            .Select(item => item.Record.Id);
+        App.Library.UpdateSortOrders(visible.Concat(rest).ToList());
+        var fresh = App.Library.ListGames().ToDictionary(game => game.Id);
+        foreach (var vm in _all)
+        {
+            if (fresh.TryGetValue(vm.Record.Id, out var record))
+                vm.Refresh(record);
+        }
 
         _suspend = true;
-        FilterFolderBox.ItemsSource = choices;
-        FilterFolderBox.SelectedItem = choices.FirstOrDefault(choice => choice.Id == previous) ?? choices[0];
+        SortBox.SelectedItem = Labels.Sorts.First(option => option.Sort == GameSort.Custom);
         _suspend = false;
+        ApplyFilter();
     }
 
     private void RefreshGenreFilters()
@@ -260,10 +414,14 @@ public sealed partial class LibraryPage : Page
     public void ShowGameMenu(GameItemViewModel vm, FrameworkElement anchor)
     {
         var menu = new MenuFlyout();
+        menu.Items.Add(Item(vm.LaunchLabel, "\uE768", () => _ = PlayOrLocate(vm)));
+        menu.Items.Add(Item("详情", "\uE70F", () => OpenDetail(vm)));
         menu.Items.Add(Item("重命名", "\uE8AC", () => _ = RenameGame(vm)));
         menu.Items.Add(FolderMenu(vm));
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(Item("打开游戏目录", "\uE838", () => _ = OpenFolder(vm)));
+        menu.Items.Add(Item("隐藏", "\uE7E8", () => _ = HideGame(vm)));
+        menu.Items.Add(Item("移除", "\uE74D", () => _ = RemoveGame(vm)));
         menu.ShowAt(anchor);
     }
 
@@ -380,7 +538,6 @@ public sealed partial class LibraryPage : Page
         if (fresh is null)
             return;
         vm.Refresh(fresh);
-        RebuildFolderFilter();
         ApplyFilter();
         if (ReferenceEquals(Current, vm))
             ShowHero(vm);
@@ -393,8 +550,6 @@ public sealed partial class LibraryPage : Page
             Icon = new FontIcon { Glyph = glyph },
             Command = new RelayCommand(action),
         };
-
-    private sealed record FolderChoice(string Id, string Name);
 
     private void ShowHall(object sender, RoutedEventArgs e)
     {
@@ -416,6 +571,42 @@ public sealed partial class LibraryPage : Page
         Filmstrip.ScrollIntoView(vm);
     }
 
+    private async Task PlayOrLocate(GameItemViewModel vm)
+    {
+        if (vm.IsRunning)
+            return;
+        if (vm.IsMissing)
+        {
+            await Locate(vm);
+            return;
+        }
+
+        await Play(vm);
+    }
+
+    private async Task Locate(GameItemViewModel vm)
+    {
+        var picker = new FileOpenPicker();
+        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(App.Window));
+        picker.FileTypeFilter.Add(".exe");
+        var file = await picker.PickSingleFileAsync();
+        if (file is null)
+            return;
+
+        var exe = file.Path;
+        var work = Path.GetDirectoryName(exe);
+        var install = vm.Record.InstallPath;
+        if (string.IsNullOrWhiteSpace(install) || !Directory.Exists(install))
+            install = work ?? exe;
+        if (!App.Library.UpdateLocation(vm.Record.Id, install, exe, work))
+        {
+            await Alert("这个位置已经属于库里的另一个游戏。");
+            return;
+        }
+
+        RefreshGame(vm);
+    }
+
     private async Task Play(GameItemViewModel vm)
     {
         var profile = vm.Record.Profiles.FirstOrDefault(item => item.IsDefault) ?? vm.Record.Profiles.FirstOrDefault();
@@ -430,12 +621,42 @@ public sealed partial class LibraryPage : Page
 
     private async void OnLaunch(object sender, RoutedEventArgs e)
     {
-        if (Current is null)
+        if (Current is not null)
+            await PlayOrLocate(Current);
+    }
+
+    private void OnChooseProfile(object sender, RoutedEventArgs e)
+    {
+        if (Current is null || Current.IsRunning)
             return;
-        var profile = SaveProfileFields(showSaved: false);
-        if (profile is null)
+        var flyout = new MenuFlyout();
+        foreach (var profile in Current.Record.Profiles)
+        {
+            var chosen = profile;
+            var label = chosen.IsDefault ? $"{chosen.Name}  ·  默认" : chosen.Name;
+            flyout.Items.Add(Item(label, "\uE768", () => _ = Launch(Current, chosen)));
+        }
+
+        flyout.ShowAt(MoreLaunchButton);
+    }
+
+    private void OnToggleDetail(object sender, RoutedEventArgs e)
+    {
+        if (DetailPane.Visibility == Visibility.Visible)
+        {
+            DetailPane.Visibility = Visibility.Collapsed;
             return;
-        await Launch(Current, profile);
+        }
+
+        if (Current is not null)
+            OpenDetail(Current);
+    }
+
+    private void OpenDetail(GameItemViewModel vm)
+    {
+        Open(vm);
+        DetailPane.Visibility = Visibility.Visible;
+        LoadProfileFields();
     }
 
     private async Task Launch(GameItemViewModel vm, LaunchProfileRecord profile)
@@ -467,21 +688,53 @@ public sealed partial class LibraryPage : Page
         FavoriteButton.Content = favorite ? "已收藏" : "收藏";
     }
 
+    private async void OnOpenFolder(object sender, RoutedEventArgs e)
+    {
+        if (Current is not null)
+            await OpenFolder(Current);
+    }
+
+    private async void OnHide(object sender, RoutedEventArgs e)
+    {
+        if (Current is not null)
+            await HideGame(Current);
+    }
+
+    private async Task HideGame(GameItemViewModel vm)
+    {
+        var dialog = new ContentDialog
+        {
+            Title = "隐藏游戏",
+            Content = $"隐藏「{vm.Title}」后，它不会出现在库里，重新扫描也不会再加回来。可以在扫描页恢复。",
+            PrimaryButtonText = "隐藏",
+            CloseButtonText = "取消",
+            XamlRoot = XamlRoot,
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+            return;
+        App.Library.UpdateHidden(vm.Record.Id, true);
+        Reload();
+    }
+
     private async void OnDelete(object sender, RoutedEventArgs e)
     {
-        if (Current is null)
-            return;
+        if (Current is not null)
+            await RemoveGame(Current);
+    }
+
+    private async Task RemoveGame(GameItemViewModel vm)
+    {
         var dialog = new ContentDialog
         {
             Title = "从游戏库移除",
-            Content = $"移除「{Current.Title}」？磁盘上的游戏文件会留着。",
+            Content = $"移除「{vm.Title}」？磁盘上的游戏文件会留着。",
             PrimaryButtonText = "移除",
             CloseButtonText = "取消",
             XamlRoot = XamlRoot,
         };
         if (await dialog.ShowAsync() != ContentDialogResult.Primary)
             return;
-        App.Library.DeleteGame(Current.Record.Id);
+        App.Library.DeleteGame(vm.Record.Id);
         Reload();
     }
 

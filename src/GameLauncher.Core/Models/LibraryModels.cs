@@ -12,6 +12,8 @@ public sealed class GameRecord
     public string? PlatformAppId { get; set; }
     public string? CoverPath { get; set; }
     public string? HeroPath { get; set; }
+    public string? Summary { get; set; }
+    public bool IsHidden { get; set; }
     public DateTimeOffset AddedAt { get; set; }
     public DateTimeOffset? LastPlayedAt { get; set; }
     public long PlayTimeSeconds { get; set; }

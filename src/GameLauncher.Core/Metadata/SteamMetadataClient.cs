@@ -1,4 +1,6 @@
+using System.Net;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using GameLauncher.Core.Data;
 using GameLauncher.Core.Models;
 using GameLauncher.Core.Scanning;
@@ -32,17 +34,23 @@ public sealed class SteamMetadataClient
             var needCover = string.IsNullOrWhiteSpace(game.CoverPath) || ImageSize.IsWide(game.CoverPath);
             var needHero = string.IsNullOrWhiteSpace(game.HeroPath) || string.Equals(game.HeroPath, game.CoverPath, StringComparison.OrdinalIgnoreCase);
             var needGenre = game.Genre == Genre.Uncategorized;
-            if (!needCover && !needHero && !needGenre)
+            var needSummary = string.IsNullOrWhiteSpace(game.Summary);
+            if (!needCover && !needHero && !needGenre && !needSummary)
                 continue;
             if (!_attempted.Add(game.PlatformAppId))
                 continue;
 
             var genre = game.Genre;
-            if (needGenre)
+            string? summary = null;
+            if (needGenre || needSummary)
             {
                 try
                 {
-                    genre = await FetchGenreAsync(game.PlatformAppId, cancellationToken).ConfigureAwait(false);
+                    var details = await FetchDetailsAsync(game.PlatformAppId, cancellationToken).ConfigureAwait(false);
+                    if (needGenre && details.Genre != Genre.Uncategorized)
+                        genre = details.Genre;
+                    if (needSummary)
+                        summary = details.Summary;
                 }
                 catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException)
                 {
@@ -56,10 +64,10 @@ public sealed class SteamMetadataClient
             if (needHero)
                 hero = await DownloadFirstAsync(HeroUrls(game.PlatformAppId), $"{game.PlatformAppId}-hero", cancellationToken).ConfigureAwait(false);
 
-            if (cover is null && hero is null && genre == game.Genre)
+            if (cover is null && hero is null && genre == game.Genre && summary is null)
                 continue;
 
-            library.UpdateArtwork(game.Id, genre, cover, hero, replaceCover: cover is not null, replaceHero: hero is not null);
+            library.UpdateArtwork(game.Id, genre, cover, hero, replaceCover: cover is not null, replaceHero: hero is not null, summary: summary);
             var fresh = library.Get(game.Id);
             if (fresh is not null)
                 updated(fresh);
@@ -175,11 +183,15 @@ public sealed class SteamMetadataClient
         CancellationToken cancellationToken)
     {
         var genre = game.Genre;
-        if (genre == Genre.Uncategorized)
+        string? summary = null;
+        if (genre == Genre.Uncategorized || string.IsNullOrWhiteSpace(game.Summary))
         {
             try
             {
-                genre = await FetchGenreAsync(appId, cancellationToken).ConfigureAwait(false);
+                var details = await FetchDetailsAsync(appId, cancellationToken).ConfigureAwait(false);
+                if (genre == Genre.Uncategorized && details.Genre != Genre.Uncategorized)
+                    genre = details.Genre;
+                summary = details.Summary;
             }
             catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException)
             {
@@ -188,29 +200,46 @@ public sealed class SteamMetadataClient
 
         var cover = await DownloadFirstAsync(CoverUrls(appId), $"{appId}-cover", cancellationToken).ConfigureAwait(false);
         var hero = await DownloadFirstAsync(HeroUrls(appId), $"{appId}-hero", cancellationToken).ConfigureAwait(false);
-        if (cover is null && hero is null && genre == game.Genre)
+        if (cover is null && hero is null && genre == game.Genre && summary is null)
             return;
-        library.UpdateArtwork(game.Id, genre, cover, hero, replaceCover: cover is not null, replaceHero: hero is not null);
+        library.UpdateArtwork(game.Id, genre, cover, hero, replaceCover: cover is not null, replaceHero: hero is not null, summary: summary);
         var fresh = library.Get(game.Id);
         if (fresh is not null)
             updated(fresh);
     }
 
-    private async Task<Genre> FetchGenreAsync(string appId, CancellationToken cancellationToken)
+    private readonly record struct StoreDetails(Genre Genre, string? Summary);
+
+    private async Task<StoreDetails> FetchDetailsAsync(string appId, CancellationToken cancellationToken)
     {
         var url = $"https://store.steampowered.com/api/appdetails?appids={Uri.EscapeDataString(appId)}&l=schinese";
         using var document = JsonDocument.Parse(await _http.GetStringAsync(url, cancellationToken).ConfigureAwait(false));
         if (!document.RootElement.TryGetProperty(appId, out var entry))
-            return Genre.Uncategorized;
+            return new StoreDetails(Genre.Uncategorized, null);
         if (!entry.TryGetProperty("success", out var success) || success.ValueKind != JsonValueKind.True)
-            return Genre.Uncategorized;
+            return new StoreDetails(Genre.Uncategorized, null);
         if (!entry.TryGetProperty("data", out var data))
-            return Genre.Uncategorized;
+            return new StoreDetails(Genre.Uncategorized, null);
 
         var labels = new List<string>();
         CollectLabels(data, "genres", labels);
         CollectLabels(data, "categories", labels);
-        return GenreMapper.FromLabels(labels);
+        string? summary = null;
+        if (data.TryGetProperty("short_description", out var description) && description.ValueKind == JsonValueKind.String)
+            summary = CleanSummary(description.GetString());
+        return new StoreDetails(GenreMapper.FromLabels(labels), summary);
+    }
+
+    private static string? CleanSummary(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return null;
+        var stripped = Regex.Replace(text, "<.*?>", " ");
+        stripped = WebUtility.HtmlDecode(stripped).Replace('\r', ' ').Replace('\n', ' ');
+        stripped = Regex.Replace(stripped, "\\s+", " ").Trim();
+        if (stripped.Length == 0)
+            return null;
+        return stripped.Length > 180 ? stripped[..177].TrimEnd() + "…" : stripped;
     }
 
     private static IEnumerable<string> CoverUrls(string appId)

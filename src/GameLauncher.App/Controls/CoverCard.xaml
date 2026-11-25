@@ -19,9 +19,21 @@
         </Grid.RowDefinitions>
         <Grid Grid.Row="0">
             <Border CornerRadius="12" Background="{Binding Placeholder}" />
-            <Border CornerRadius="12">
+            <Border CornerRadius="12" Visibility="{Binding WideVisibility}" IsHitTestVisible="False">
                 <Border.Background>
-                    <ImageBrush ImageSource="{Binding Cover}" Stretch="{Binding CoverStretch}" AlignmentX="Center" AlignmentY="Center" />
+                    <ImageBrush ImageSource="{Binding Cover}" Stretch="UniformToFill" AlignmentX="Center" AlignmentY="Center" Opacity="0.42" />
+                </Border.Background>
+            </Border>
+            <Border CornerRadius="12" Background="#B30B0D12" Visibility="{Binding WideVisibility}" IsHitTestVisible="False" />
+            <Image
+                Source="{Binding Cover}"
+                Stretch="Uniform"
+                Margin="12,16"
+                Visibility="{Binding WideVisibility}"
+                IsHitTestVisible="False" />
+            <Border CornerRadius="12" Visibility="{Binding PortraitVisibility}" IsHitTestVisible="False">
+                <Border.Background>
+                    <ImageBrush ImageSource="{Binding Cover}" Stretch="UniformToFill" AlignmentX="Center" AlignmentY="Center" />
                 </Border.Background>
             </Border>
             <TextBlock
@@ -33,6 +45,20 @@
                 Opacity="0.9"
                 Visibility="{Binding LetterVisibility}"
                 IsHitTestVisible="False" />
+            <Border Background="#C40B0D12" CornerRadius="12" Visibility="{Binding MissingVisibility}" IsHitTestVisible="False">
+                <TextBlock Text="未找到" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="16" Foreground="#FFF6F1E7" />
+            </Border>
+            <Border
+                Visibility="{Binding RunningVisibility}"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Top"
+                Margin="8"
+                Padding="8,3"
+                CornerRadius="8"
+                Background="#E6141820"
+                IsHitTestVisible="False">
+                <TextBlock Text="正在运行" FontSize="11" Foreground="{StaticResource GoldBrush}" />
+            </Border>
         </Grid>
         <Border
             Grid.Row="0"
@@ -57,11 +83,12 @@
         <Button
             Grid.Row="0"
             Command="{Binding PlayCommand}"
+            IsEnabled="{Binding CanPlay}"
             Style="{StaticResource PlayButton}"
             HorizontalAlignment="Right"
             VerticalAlignment="Bottom"
             Margin="0,0,10,10">
-            <FontIcon Glyph="&#xE768;" FontSize="14" Foreground="#FF1A1206" />
+            <FontIcon Glyph="{Binding PlayGlyph}" FontSize="14" Foreground="#FF1A1206" />
         </Button>
     </Grid>
 </UserControl>

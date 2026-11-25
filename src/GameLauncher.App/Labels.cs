@@ -81,8 +81,20 @@ public static class Labels
         new(GameSort.Added, "添加时间"),
         new(GameSort.Genre, "类型"),
         new(GameSort.Platform, "平台"),
-        new(GameSort.Custom, "添加顺序"),
+        new(GameSort.Custom, "自定义顺序"),
     ];
+
+    public static IReadOnlyList<PlatformFilter> PlatformFilters { get; } =
+        new PlatformFilter[] { new(null, "全部平台") }
+            .Concat(new GamePlatform[]
+            {
+                GamePlatform.Steam,
+                GamePlatform.Epic,
+                GamePlatform.Gog,
+                GamePlatform.Xbox,
+                GamePlatform.Standalone,
+            }.Select(platform => new PlatformFilter(platform, PlatformName(platform))))
+            .ToArray();
 
     public static IReadOnlyList<KindOption> LaunchKinds { get; } =
     [
@@ -93,6 +105,7 @@ public static class Labels
 
 public sealed record GenreOption(Genre Genre, string Name);
 public sealed record GenreFilter(Genre? Genre, string Name);
+public sealed record PlatformFilter(GamePlatform? Platform, string Name);
 public sealed record SortOption(GameSort Sort, string Name);
 public sealed record KindOption(LaunchKind Kind, string Name);
 

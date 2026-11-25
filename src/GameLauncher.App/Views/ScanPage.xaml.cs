@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using GameLauncher;
 using GameLauncher.Core.Models;
 using GameLauncher.Core.Scanning;
 using GameLauncher.ViewModels;
@@ -30,6 +31,7 @@ public sealed partial class ScanPage : Page
     {
         await RunScan(async token =>
         {
+            SummaryText.Text = "";
             StatusText.Text = "正在读取各平台的安装清单…";
             return await App.Scanner.ScanPlatformsAsync(token);
         });
@@ -46,9 +48,11 @@ public sealed partial class ScanPage : Page
         var roots = _roots.ToList();
         await RunScan(async token =>
         {
+            SummaryText.Text = "";
             var progress = new Progress<ScanProgress>(update =>
             {
-                StatusText.Text = $"已查看 {update.Visited} 个目录，找到 {update.Found} 个。  {update.CurrentPath}";
+                SummaryText.Text = $"已查看 {update.Visited} 个目录，找到 {update.Found} 个";
+                StatusText.Text = update.CurrentPath;
             });
             return await App.Scanner.ScanFoldersAsync(roots, progress, token);
         });
@@ -84,11 +88,32 @@ public sealed partial class ScanPage : Page
 
     private void ShowResults(ScanBatch batch)
     {
+        var known = App.Library.ListGames();
+        var paths = new HashSet<string>(
+            known.Select(game => PathNormalizer.Normalize(game.InstallPath)),
+            StringComparer.OrdinalIgnoreCase);
+        var appIds = new HashSet<string>(
+            known.Select(game => game.PlatformAppId).Where(id => !string.IsNullOrWhiteSpace(id))!,
+            StringComparer.OrdinalIgnoreCase);
         _results.Clear();
+        var fresh = 0;
+        var already = 0;
         foreach (var game in batch.Games)
-            _results.Add(new DetectedItem(game));
-        var errors = batch.Errors.Count == 0 ? "" : $"  {batch.Errors.Count} 条读取失败。";
-        StatusText.Text = $"找到 {batch.Games.Count} 个。清单匹配的已勾上，只靠 exe 猜出来的请再看一眼。{errors}";
+        {
+            var inLibrary = paths.Contains(PathNormalizer.Normalize(game.InstallPath))
+                || (!string.IsNullOrWhiteSpace(game.PlatformAppId) && appIds.Contains(game.PlatformAppId));
+            if (inLibrary)
+                already++;
+            else
+                fresh++;
+            _results.Add(new DetectedItem(game, inLibrary));
+        }
+
+        var skipped = batch.Errors.Count == 0 ? "" : $"{batch.Errors.Count} 条读取失败。";
+        SummaryText.Text = $"新发现 {fresh} 个，库里已有 {already} 个。";
+        StatusText.Text = fresh == 0
+            ? $"没有新游戏。{skipped}"
+            : $"新发现的清单匹配已经勾上，文件夹里猜出来的请再看一眼。{skipped}";
     }
 
     private async void OnImport(object sender, RoutedEventArgs e)
@@ -111,7 +136,49 @@ public sealed partial class ScanPage : Page
                 updated++;
         }
 
-        StatusText.Text = $"新加入 {added} 个，合并已有记录 {updated} 个。";
+        SummaryText.Text = $"新加入 {added} 个，合并已有记录 {updated} 个。";
+        StatusText.Text = "已经写进游戏库。";
+    }
+
+    private async void OnRestoreHidden(object sender, RoutedEventArgs e)
+    {
+        var hidden = App.Library.ListGames().Where(game => game.IsHidden).OrderBy(game => game.Title, StringComparer.CurrentCultureIgnoreCase).ToList();
+        if (hidden.Count == 0)
+        {
+            SummaryText.Text = "没有隐藏的游戏。";
+            return;
+        }
+
+        var panel = new StackPanel { Spacing = 8 };
+        var boxes = new List<(CheckBox Box, Guid Id)>();
+        foreach (var game in hidden)
+        {
+            var box = new CheckBox { Content = $"{game.Title}   {Labels.PlatformName(game.Platform)}", IsChecked = true };
+            boxes.Add((box, game.Id));
+            panel.Children.Add(box);
+        }
+
+        var dialog = new ContentDialog
+        {
+            Title = "恢复隐藏的游戏",
+            Content = new ScrollViewer { Content = panel, MaxHeight = 360 },
+            PrimaryButtonText = "恢复",
+            CloseButtonText = "取消",
+            XamlRoot = XamlRoot,
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+            return;
+
+        var restored = 0;
+        foreach (var (box, id) in boxes)
+        {
+            if (box.IsChecked != true)
+                continue;
+            App.Library.UpdateHidden(id, false);
+            restored++;
+        }
+
+        SummaryText.Text = $"已恢复 {restored} 个。回到游戏库就能看到。";
     }
 
     private async void OnAddFolder(object sender, RoutedEventArgs e)
@@ -171,10 +238,10 @@ public sealed partial class ScanPage : Page
         _roots.Add(normalized);
     }
 
-    private void OnCheckHigh(object sender, RoutedEventArgs e)
+    private void OnCheckNew(object sender, RoutedEventArgs e)
     {
         foreach (var item in _results)
-            item.IsChecked = item.Game.Confidence == DetectionConfidence.High;
+            item.IsChecked = !item.InLibrary && item.Game.Confidence == DetectionConfidence.High;
     }
 
     private void OnCheckNone(object sender, RoutedEventArgs e)

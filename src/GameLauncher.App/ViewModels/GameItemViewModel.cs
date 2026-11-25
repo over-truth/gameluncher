@@ -24,6 +24,7 @@ public sealed class GameItemViewModel : Observable
 
     private GameRecord _record;
     private bool _selected;
+    private bool _running;
 
     public GameItemViewModel(GameRecord record)
     {
@@ -56,8 +57,19 @@ public sealed class GameItemViewModel : Observable
             return string.IsNullOrWhiteSpace(_record.Folder) ? platform : $"{platform} · {_record.Folder}";
         }
     }
+
     public string GenreLabel => Labels.GenreName(_record.Genre);
-    public string HeroSubtitle => $"{PlatformLabel}   ·   {GenreLabel}   ·   {Labels.LastPlayed(_record.LastPlayedAt)}   ·   {Labels.PlayTime(_record.PlayTimeSeconds)}";
+    public string? Summary => string.IsNullOrWhiteSpace(_record.Summary) ? null : _record.Summary.Trim();
+    public string HeroSubtitle
+    {
+        get
+        {
+            var state = _running ? "正在运行   ·   " : IsMissing ? "未找到   ·   " : "";
+            return $"{state}{PlatformLabel}   ·   {GenreLabel}   ·   {Labels.LastPlayed(_record.LastPlayedAt)}   ·   {Labels.PlayTime(_record.PlayTimeSeconds)}";
+        }
+    }
+
+    public string ContinueMeta => _running ? "正在运行" : Labels.LastPlayed(_record.LastPlayedAt);
     public ImageSource? Cover { get; private set; }
     public ImageSource? Hero { get; private set; }
     public Stretch CoverStretch { get; private set; } = Stretch.UniformToFill;
@@ -67,6 +79,28 @@ public sealed class GameItemViewModel : Observable
         : new SolidColorBrush(Colors.Transparent);
     public Visibility FavoriteVisibility => _record.IsFavorite ? Visibility.Visible : Visibility.Collapsed;
     public Visibility LetterVisibility => Cover is null ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility PortraitVisibility => Cover is not null && CoverStretch == Stretch.UniformToFill ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility WideVisibility => Cover is not null && CoverStretch != Stretch.UniformToFill ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility SummaryVisibility => Summary is null ? Visibility.Collapsed : Visibility.Visible;
+    public bool IsMissing => !InstallStatus.IsPresent(_record);
+    public Visibility MissingVisibility => IsMissing ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility RunningVisibility => _running ? Visibility.Visible : Visibility.Collapsed;
+    public string PlayGlyph => _running ? "\uE73E" : IsMissing ? "\uE8B7" : "\uE768";
+    public bool CanPlay => !_running;
+    public string LaunchLabel => _running ? "正在运行" : IsMissing ? "定位文件" : "启动";
+    public Visibility MoreLaunchVisibility => !_running && !IsMissing && _record.Profiles.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+
+    public bool IsRunning
+    {
+        get => _running;
+        set
+        {
+            if (_running == value)
+                return;
+            _running = value;
+            NotifyPresence();
+        }
+    }
 
     public bool IsSelected
     {
@@ -92,12 +126,30 @@ public sealed class GameItemViewModel : Observable
         OnPropertyChanged(nameof(Initial));
         OnPropertyChanged(nameof(PlatformLabel));
         OnPropertyChanged(nameof(GenreLabel));
+        OnPropertyChanged(nameof(Summary));
+        OnPropertyChanged(nameof(SummaryVisibility));
+        NotifyPresence();
+    }
+
+    private void NotifyPresence()
+    {
         OnPropertyChanged(nameof(HeroSubtitle));
+        OnPropertyChanged(nameof(ContinueMeta));
         OnPropertyChanged(nameof(Cover));
         OnPropertyChanged(nameof(Hero));
         OnPropertyChanged(nameof(CoverStretch));
         OnPropertyChanged(nameof(FavoriteVisibility));
         OnPropertyChanged(nameof(LetterVisibility));
+        OnPropertyChanged(nameof(PortraitVisibility));
+        OnPropertyChanged(nameof(WideVisibility));
+        OnPropertyChanged(nameof(IsMissing));
+        OnPropertyChanged(nameof(MissingVisibility));
+        OnPropertyChanged(nameof(RunningVisibility));
+        OnPropertyChanged(nameof(PlayGlyph));
+        OnPropertyChanged(nameof(CanPlay));
+        OnPropertyChanged(nameof(LaunchLabel));
+        OnPropertyChanged(nameof(MoreLaunchVisibility));
+        OnPropertyChanged(nameof(IsRunning));
     }
 
     private void LoadImages()

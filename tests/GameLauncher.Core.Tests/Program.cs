@@ -242,6 +242,34 @@ try
     Check(named.Title == "Sky Quest" && named.Folder == "角色扮演", "rename and folder");
     repository.UpdateFolder(stored.Id, null);
     Check(repository.Get(stored.Id)!.Folder is null, "folder cleared");
+    repository.UpdateHidden(stored.Id, true);
+    Check(repository.Get(stored.Id)!.IsHidden, "hidden flag");
+    repository.AddOrUpgrade(new DetectedGame
+    {
+        Title = "SkyQuest",
+        Platform = GamePlatform.Steam,
+        InstallPath = matched,
+        PlatformAppId = "55",
+        Confidence = DetectionConfidence.High,
+    });
+    Check(repository.Get(stored.Id)!.IsHidden, "upgrade keeps a hidden game hidden");
+    repository.UpdateHidden(stored.Id, false);
+    repository.UpdateSummary(stored.Id, "一句简介");
+    repository.UpdateSortOrders([stored.Id]);
+    var arranged = repository.Get(stored.Id)!;
+    Check(arranged.Summary == "一句简介" && arranged.SortOrder == 0 && !arranged.IsHidden, "summary and custom order");
+    Check(!InstallStatus.IsPresent(new GameRecord
+    {
+        Platform = GamePlatform.Standalone,
+        InstallPath = Path.Combine(root, "missing-game"),
+        ExecutablePath = Path.Combine(root, "missing-game", "gone.exe"),
+    }), "standalone without exe is missing");
+    Check(InstallStatus.IsPresent(new GameRecord
+    {
+        Platform = GamePlatform.Steam,
+        PlatformAppId = "10",
+        InstallPath = matched,
+    }), "steam folder counts as installed");
     repository.MarkLaunched(stored.Id);
     repository.AddPlayTime(stored.Id, 40);
     var played = repository.Get(stored.Id)!;

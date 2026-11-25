@@ -40,7 +40,9 @@ public sealed class LibraryRepository
                     play_time_seconds INTEGER NOT NULL DEFAULT 0,
                     is_favorite INTEGER NOT NULL DEFAULT 0,
                     sort_order INTEGER NOT NULL DEFAULT 0,
-                    folder TEXT
+                    folder TEXT,
+                    summary TEXT,
+                    is_hidden INTEGER NOT NULL DEFAULT 0
                 );
                 CREATE UNIQUE INDEX IF NOT EXISTS ux_games_install_path ON games(install_path);
                 CREATE TABLE IF NOT EXISTS launch_profiles (
@@ -60,6 +62,8 @@ public sealed class LibraryRepository
                 """;
             command.ExecuteNonQuery();
             EnsureColumn(connection, "games", "folder", "TEXT");
+            EnsureColumn(connection, "games", "summary", "TEXT");
+            EnsureColumn(connection, "games", "is_hidden", "INTEGER NOT NULL DEFAULT 0");
             MigrateGenres(connection);
         }
     }
@@ -118,6 +122,114 @@ public sealed class LibraryRepository
             command.Parameters.AddWithValue("$title", title.Trim());
             command.Parameters.AddWithValue("$id", id.ToString("D"));
             command.ExecuteNonQuery();
+        }
+    }
+
+    public void UpdateHidden(Guid id, bool hidden)
+    {
+        lock (_gate)
+        {
+            using var connection = Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE games SET is_hidden = $hidden WHERE id = $id";
+            command.Parameters.AddWithValue("$hidden", hidden ? 1 : 0);
+            command.Parameters.AddWithValue("$id", id.ToString("D"));
+            command.ExecuteNonQuery();
+        }
+    }
+
+    public void UpdateSummary(Guid id, string? summary)
+    {
+        lock (_gate)
+        {
+            using var connection = Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE games SET summary = $summary WHERE id = $id";
+            command.Parameters.AddWithValue("$summary", string.IsNullOrWhiteSpace(summary) ? DBNull.Value : summary.Trim());
+            command.Parameters.AddWithValue("$id", id.ToString("D"));
+            command.ExecuteNonQuery();
+        }
+    }
+
+    public void UpdateSortOrders(IReadOnlyList<Guid> orderedIds)
+    {
+        lock (_gate)
+        {
+            using var connection = Open();
+            using var transaction = connection.BeginTransaction();
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = "UPDATE games SET sort_order = $sort WHERE id = $id";
+            var sort = command.Parameters.Add("$sort", SqliteType.Integer);
+            var id = command.Parameters.Add("$id", SqliteType.Text);
+            for (var index = 0; index < orderedIds.Count; index++)
+            {
+                sort.Value = index;
+                id.Value = orderedIds[index].ToString("D");
+                command.ExecuteNonQuery();
+            }
+
+            transaction.Commit();
+        }
+    }
+
+    public bool UpdateLocation(Guid id, string installPath, string executablePath, string? workingDirectory)
+    {
+        var install = PathNormalizer.Normalize(installPath);
+        lock (_gate)
+        {
+            using var connection = Open();
+            using var conflict = connection.CreateCommand();
+            conflict.CommandText = "SELECT id FROM games WHERE install_path = $path COLLATE NOCASE AND id <> $id";
+            conflict.Parameters.AddWithValue("$path", install);
+            conflict.Parameters.AddWithValue("$id", id.ToString("D"));
+            if (conflict.ExecuteScalar() is string)
+                return false;
+
+            using var game = connection.CreateCommand();
+            game.CommandText =
+                """
+                UPDATE games
+                SET install_path = $install,
+                    executable_path = $exe,
+                    working_directory = $work
+                WHERE id = $id
+                """;
+            game.Parameters.AddWithValue("$install", install);
+            game.Parameters.AddWithValue("$exe", executablePath);
+            game.Parameters.AddWithValue("$work", (object?)workingDirectory ?? DBNull.Value);
+            game.Parameters.AddWithValue("$id", id.ToString("D"));
+            game.ExecuteNonQuery();
+
+            using var profiles = connection.CreateCommand();
+            profiles.CommandText = "SELECT id, executable_path FROM launch_profiles WHERE game_id = $id";
+            profiles.Parameters.AddWithValue("$id", id.ToString("D"));
+            var stale = new List<string>();
+            using (var reader = profiles.ExecuteReader())
+            {
+                while (reader.Read())
+                {
+                    var profileId = reader.GetString(0);
+                    var exe = reader.IsDBNull(1) ? null : reader.GetString(1);
+                    if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe))
+                        stale.Add(profileId);
+                }
+            }
+
+            using var fix = connection.CreateCommand();
+            fix.CommandText = "UPDATE launch_profiles SET executable_path = $exe, working_directory = $work WHERE id = $profile";
+            var exeParameter = fix.Parameters.AddWithValue("$exe", executablePath);
+            var workParameter = fix.Parameters.AddWithValue("$work", (object?)workingDirectory ?? DBNull.Value);
+            var profileParameter = fix.Parameters.Add("$profile", SqliteType.Text);
+            foreach (var profileId in stale)
+            {
+                exeParameter.Value = executablePath;
+                workParameter.Value = (object?)workingDirectory ?? DBNull.Value;
+                profileParameter.Value = profileId;
+                fix.ExecuteNonQuery();
+            }
+
+            return true;
         }
     }
 
@@ -328,7 +440,7 @@ public sealed class LibraryRepository
         }
     }
 
-    public void UpdateArtwork(Guid id, Genre genre, string? coverPath, string? heroPath, bool replaceCover, bool replaceHero)
+    public void UpdateArtwork(Guid id, Genre genre, string? coverPath, string? heroPath, bool replaceCover, bool replaceHero, string? summary = null)
     {
         lock (_gate)
         {
@@ -339,13 +451,15 @@ public sealed class LibraryRepository
                 UPDATE games
                 SET genre = CASE WHEN genre = $uncategorized THEN $genre ELSE genre END,
                     cover_path = CASE WHEN $replaceCover = 1 THEN $cover ELSE COALESCE(cover_path, $cover) END,
-                    hero_path = CASE WHEN $replaceHero = 1 THEN $hero ELSE COALESCE(hero_path, $hero) END
+                    hero_path = CASE WHEN $replaceHero = 1 THEN $hero ELSE COALESCE(hero_path, $hero) END,
+                    summary = COALESCE($summary, summary)
                 WHERE id = $id
                 """;
             command.Parameters.AddWithValue("$uncategorized", (int)Genre.Uncategorized);
             command.Parameters.AddWithValue("$genre", (int)genre);
             command.Parameters.AddWithValue("$cover", (object?)coverPath ?? DBNull.Value);
             command.Parameters.AddWithValue("$hero", (object?)heroPath ?? DBNull.Value);
+            command.Parameters.AddWithValue("$summary", string.IsNullOrWhiteSpace(summary) ? DBNull.Value : summary.Trim());
             command.Parameters.AddWithValue("$replaceCover", replaceCover ? 1 : 0);
             command.Parameters.AddWithValue("$replaceHero", replaceHero ? 1 : 0);
             command.Parameters.AddWithValue("$id", id.ToString("D"));
@@ -556,11 +670,11 @@ public sealed class LibraryRepository
             INSERT INTO games (
                 id, title, platform, genre, install_path, executable_path, working_directory,
                 platform_app_id, cover_path, hero_path, added_at, last_played_at,
-                play_time_seconds, is_favorite, sort_order, folder)
+                play_time_seconds, is_favorite, sort_order, folder, summary, is_hidden)
             VALUES (
                 $id, $title, $platform, $genre, $install, $exe, $work,
                 $appId, $cover, $hero, $added, $played,
-                $play, $favorite, $sort, $folder)
+                $play, $favorite, $sort, $folder, $summary, $hidden)
             """;
         BindGame(command, game);
         command.ExecuteNonQuery();
@@ -586,7 +700,9 @@ public sealed class LibraryRepository
                 play_time_seconds = $play,
                 is_favorite = $favorite,
                 sort_order = $sort,
-                folder = $folder
+                folder = $folder,
+                summary = $summary,
+                is_hidden = $hidden
             WHERE id = $id
             """;
         BindGame(command, game);
@@ -641,6 +757,8 @@ public sealed class LibraryRepository
         command.Parameters.AddWithValue("$favorite", game.IsFavorite ? 1 : 0);
         command.Parameters.AddWithValue("$sort", game.SortOrder);
         command.Parameters.AddWithValue("$folder", string.IsNullOrWhiteSpace(game.Folder) ? DBNull.Value : game.Folder);
+        command.Parameters.AddWithValue("$summary", string.IsNullOrWhiteSpace(game.Summary) ? DBNull.Value : game.Summary);
+        command.Parameters.AddWithValue("$hidden", game.IsHidden ? 1 : 0);
     }
 
     private static void BindProfile(SqliteCommand command, LaunchProfileRecord profile)
@@ -674,6 +792,8 @@ public sealed class LibraryRepository
             IsFavorite = reader.GetInt32(reader.GetOrdinal("is_favorite")) != 0,
             SortOrder = reader.GetInt32(reader.GetOrdinal("sort_order")),
             Folder = OptionalString(reader, "folder"),
+            Summary = OptionalString(reader, "summary"),
+            IsHidden = reader.GetInt32(reader.GetOrdinal("is_hidden")) != 0,
         };
     }
 

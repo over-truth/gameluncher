@@ -20,12 +20,14 @@
                 Foreground="{StaticResource MuteBrush}"
                 TextWrapping="Wrap" />
             <ProgressBar x:Name="Progress" Visibility="Collapsed" IsIndeterminate="True" />
+            <TextBlock x:Name="SummaryText" FontSize="16" TextWrapping="Wrap" />
             <TextBlock x:Name="StatusText" Foreground="{StaticResource MuteBrush}" TextWrapping="Wrap" />
         </StackPanel>
 
         <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8">
             <Button Content="扫描已安装平台" Style="{StaticResource PrimaryButton}" Click="OnScanPlatforms" />
             <Button Content="手动添加 exe" Style="{StaticResource QuietButton}" Click="OnManualAdd" />
+            <Button Content="恢复隐藏的游戏" Style="{StaticResource QuietButton}" Click="OnRestoreHidden" />
         </StackPanel>
 
         <StackPanel Grid.Row="2" Spacing="8">
@@ -46,7 +48,7 @@
             </Grid.RowDefinitions>
             <StackPanel Orientation="Horizontal" Spacing="8">
                 <TextBlock Text="结果" FontSize="18" VerticalAlignment="Center" />
-                <Button Content="全选可加入" Style="{StaticResource QuietButton}" Click="OnCheckHigh" />
+                <Button Content="勾选新游戏" Style="{StaticResource QuietButton}" Click="OnCheckNew" />
                 <Button Content="全不选" Style="{StaticResource QuietButton}" Click="OnCheckNone" />
             </StackPanel>
             <ListView x:Name="Results" Grid.Row="1" SelectionMode="None">
@@ -56,7 +58,6 @@
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="168" />
                             </Grid.ColumnDefinitions>
                             <CheckBox IsChecked="{x:Bind IsChecked, Mode=TwoWay}" VerticalAlignment="Center" />
                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
@@ -64,12 +65,6 @@
                                 <TextBlock Text="{x:Bind Detail}" Opacity="0.7" FontSize="12" />
                                 <TextBlock Text="{x:Bind InstallPath}" Opacity="0.55" FontSize="12" TextTrimming="CharacterEllipsis" />
                             </StackPanel>
-                            <ComboBox
-                                Grid.Column="2"
-                                VerticalAlignment="Center"
-                                ItemsSource="{x:Bind GenreOptions}"
-                                SelectedItem="{x:Bind SelectedGenre, Mode=TwoWay}"
-                                DisplayMemberPath="Name" />
                         </Grid>
                     </DataTemplate>
                 </ListView.ItemTemplate>
