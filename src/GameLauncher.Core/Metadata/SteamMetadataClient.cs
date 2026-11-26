@@ -103,21 +103,9 @@ public sealed class SteamMetadataClient
 
         try
         {
-            var url = "https://store.steampowered.com/api/storesearch/?l=schinese&cc=cn&term=" + Uri.EscapeDataString(query.Trim());
-            using var document = JsonDocument.Parse(await _http.GetStringAsync(url, cancellationToken).ConfigureAwait(false));
-            if (!document.RootElement.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array)
-                return results;
-
-            foreach (var item in items.EnumerateArray())
+            foreach (var (id, name, icon) in await SearchCommunityAsync(query, cancellationToken).ConfigureAwait(false))
             {
-                if (!item.TryGetProperty("id", out var idProp) || !item.TryGetProperty("name", out var nameProp))
-                    continue;
-                var id = idProp.ValueKind == JsonValueKind.Number ? idProp.GetInt64().ToString() : idProp.GetString();
-                var name = nameProp.GetString();
-                var tiny = item.TryGetProperty("tiny_image", out var imgProp) ? imgProp.GetString() : null;
-                if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(name))
-                    continue;
-                results.Add(new SteamCandidate(id, name, tiny));
+                results.Add(new SteamCandidate(id, name, icon));
                 if (results.Count >= 10)
                     break;
             }
@@ -260,23 +248,9 @@ public sealed class SteamMetadataClient
         var found = new List<SteamCoverLookup.StoreHit>();
         try
         {
-            var url = "https://store.steampowered.com/api/storesearch/?l=english&cc=us&term=" + Uri.EscapeDataString(query);
-            using var document = JsonDocument.Parse(await _http.GetStringAsync(url, cancellationToken).ConfigureAwait(false));
-            if (!document.RootElement.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array)
-                return found;
-            var parsed = new List<(string AppId, string Name, string Type)>();
-            foreach (var item in items.EnumerateArray())
-            {
-                if (!item.TryGetProperty("id", out var idProperty) || !item.TryGetProperty("name", out var nameProperty))
-                    continue;
-                var id = idProperty.ValueKind == JsonValueKind.Number ? idProperty.GetInt64().ToString() : idProperty.GetString();
-                var name = nameProperty.GetString();
-                var type = item.TryGetProperty("type", out var typeProperty) ? typeProperty.GetString() : "app";
-                if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(name))
-                    continue;
-                parsed.Add((id, name, type ?? "app"));
-            }
-
+            var parsed = (await SearchCommunityAsync(query, cancellationToken).ConfigureAwait(false))
+                .Select(hit => (hit.AppId, hit.Name, Type: "app"))
+                .ToList();
             var hit = SteamCoverLookup.Best(query, parsed);
             if (hit is not null)
                 found.Add(hit.Value);
@@ -329,6 +303,31 @@ public sealed class SteamMetadataClient
         var fresh = library.Get(game.Id);
         if (fresh is not null)
             updated(fresh);
+    }
+
+    private async Task<List<(string AppId, string Name, string? Icon)>> SearchCommunityAsync(string query, CancellationToken cancellationToken)
+    {
+        var found = new List<(string AppId, string Name, string? Icon)>();
+        var url = "https://steamcommunity.com/actions/SearchApps/" + Uri.EscapeDataString(query.Trim());
+        using var document = JsonDocument.Parse(await _http.GetStringAsync(url, cancellationToken).ConfigureAwait(false));
+        if (document.RootElement.ValueKind != JsonValueKind.Array)
+            return found;
+
+        foreach (var item in document.RootElement.EnumerateArray())
+        {
+            var id = item.TryGetProperty("appid", out var idProperty)
+                ? idProperty.ValueKind == JsonValueKind.Number ? idProperty.GetInt64().ToString() : idProperty.GetString()
+                : null;
+            var name = item.TryGetProperty("name", out var nameProperty) ? nameProperty.GetString() : null;
+            var icon = item.TryGetProperty("icon", out var iconProperty) ? iconProperty.GetString() : null;
+            if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(name))
+                continue;
+            found.Add((id, name, icon));
+            if (found.Count >= 10)
+                break;
+        }
+
+        return found;
     }
 
     private readonly record struct StoreDetails(Genre Genre, string? Summary);
