@@ -15,6 +15,7 @@ public partial class App : Application
     public static LaunchService Launcher { get; private set; } = null!;
     public static SteamMetadataClient Metadata { get; private set; } = null!;
     public static SaveBackupService Saves { get; private set; } = null!;
+    public static AmbientMusicService Music { get; private set; } = null!;
 
     public App()
     {
@@ -33,6 +34,7 @@ public partial class App : Application
         Launcher = new LaunchService(Library);
         Metadata = new SteamMetadataClient(Path.Combine(root, "covers"));
         Saves = new SaveBackupService(Path.Combine(root, "save-backups"));
+        Music = new AmbientMusicService(Path.Combine(root, "music"));
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)

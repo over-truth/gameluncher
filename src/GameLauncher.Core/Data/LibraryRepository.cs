@@ -50,7 +50,11 @@ public sealed class LibraryRepository
                     tags TEXT,
                     save_path TEXT,
                     auto_backup_saves INTEGER NOT NULL DEFAULT 0,
-                    metadata_locked INTEGER NOT NULL DEFAULT 0
+                    metadata_locked INTEGER NOT NULL DEFAULT 0,
+                    bgm_path TEXT,
+                    screenshots_path TEXT,
+                    disk_size_bytes INTEGER NOT NULL DEFAULT 0,
+                    disk_size_updated_at TEXT
                 );
                 CREATE UNIQUE INDEX IF NOT EXISTS ux_games_install_path ON games(install_path);
                 CREATE TABLE IF NOT EXISTS launch_profiles (
@@ -62,6 +66,8 @@ public sealed class LibraryRepository
                     executable_path TEXT,
                     working_directory TEXT,
                     is_default INTEGER NOT NULL DEFAULT 0,
+                    pre_launch_command TEXT,
+                    post_exit_command TEXT,
                     FOREIGN KEY(game_id) REFERENCES games(id) ON DELETE CASCADE
                 );
                 CREATE TABLE IF NOT EXISTS scan_roots (
@@ -99,6 +105,12 @@ public sealed class LibraryRepository
             EnsureColumn(connection, "games", "save_path", "TEXT");
             EnsureColumn(connection, "games", "auto_backup_saves", "INTEGER NOT NULL DEFAULT 0");
             EnsureColumn(connection, "games", "metadata_locked", "INTEGER NOT NULL DEFAULT 0");
+            EnsureColumn(connection, "games", "bgm_path", "TEXT");
+            EnsureColumn(connection, "games", "screenshots_path", "TEXT");
+            EnsureColumn(connection, "games", "disk_size_bytes", "INTEGER NOT NULL DEFAULT 0");
+            EnsureColumn(connection, "games", "disk_size_updated_at", "TEXT");
+            EnsureColumn(connection, "launch_profiles", "pre_launch_command", "TEXT");
+            EnsureColumn(connection, "launch_profiles", "post_exit_command", "TEXT");
             MigrateGenres(connection);
         }
     }
@@ -594,6 +606,131 @@ public sealed class LibraryRepository
         }
     }
 
+    public void UpdateBgmPath(Guid id, string? bgmPath)
+    {
+        lock (_gate)
+        {
+            using var connection = Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE games SET bgm_path = $path WHERE id = $id";
+            command.Parameters.AddWithValue("$path", string.IsNullOrWhiteSpace(bgmPath) ? DBNull.Value : bgmPath.Trim());
+            command.Parameters.AddWithValue("$id", id.ToString("D"));
+            command.ExecuteNonQuery();
+        }
+    }
+
+    public void UpdateScreenshotsPath(Guid id, string? screenshotsPath)
+    {
+        lock (_gate)
+        {
+            using var connection = Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE games SET screenshots_path = $path WHERE id = $id";
+            command.Parameters.AddWithValue("$path", string.IsNullOrWhiteSpace(screenshotsPath) ? DBNull.Value : screenshotsPath.Trim());
+            command.Parameters.AddWithValue("$id", id.ToString("D"));
+            command.ExecuteNonQuery();
+        }
+    }
+
+    public void UpdateDiskSize(Guid id, long bytes, DateTimeOffset updatedAt)
+    {
+        lock (_gate)
+        {
+            using var connection = Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE games SET disk_size_bytes = $bytes, disk_size_updated_at = $updated WHERE id = $id";
+            command.Parameters.AddWithValue("$bytes", bytes);
+            command.Parameters.AddWithValue("$updated", updatedAt.ToString("O"));
+            command.Parameters.AddWithValue("$id", id.ToString("D"));
+            command.ExecuteNonQuery();
+        }
+    }
+
+    public bool MergeGames(Guid primaryId, Guid duplicateId)
+    {
+        if (primaryId == duplicateId)
+            return false;
+
+        lock (_gate)
+        {
+            using var connection = Open();
+            using var transaction = connection.BeginTransaction();
+
+            var primary = LoadGame(connection, transaction, primaryId);
+            var duplicate = LoadGame(connection, transaction, duplicateId);
+            if (primary is null || duplicate is null)
+                return false;
+
+            var primaryProfiles = LoadProfiles(connection, transaction, primaryId);
+            var duplicateProfiles = LoadProfiles(connection, transaction, duplicateId);
+
+            primary.PlayTimeSeconds += duplicate.PlayTimeSeconds;
+            if (duplicate.LastPlayedAt is { } duplicatePlayed
+                && (primary.LastPlayedAt is null || duplicatePlayed > primary.LastPlayedAt))
+                primary.LastPlayedAt = duplicatePlayed;
+
+            var tags = new List<string>(primary.Tags);
+            foreach (var tag in duplicate.Tags)
+            {
+                if (!tags.Contains(tag, StringComparer.OrdinalIgnoreCase))
+                    tags.Add(tag);
+            }
+            primary.Tags = tags;
+
+            primary.IsFavorite = primary.IsFavorite || duplicate.IsFavorite;
+            primary.CoverPath = FirstFilled(primary.CoverPath, duplicate.CoverPath);
+            primary.HeroPath = FirstFilled(primary.HeroPath, duplicate.HeroPath);
+            primary.LogoPath = FirstFilled(primary.LogoPath, duplicate.LogoPath);
+            primary.Summary = FirstFilled(primary.Summary, duplicate.Summary);
+            primary.ProgressNote = FirstFilled(primary.ProgressNote, duplicate.ProgressNote);
+            primary.SavePath = FirstFilled(primary.SavePath, duplicate.SavePath);
+            primary.BgmPath = FirstFilled(primary.BgmPath, duplicate.BgmPath);
+            primary.ScreenshotsPath = FirstFilled(primary.ScreenshotsPath, duplicate.ScreenshotsPath);
+
+            using (var sessions = connection.CreateCommand())
+            {
+                sessions.Transaction = transaction;
+                sessions.CommandText = "UPDATE play_sessions SET game_id = $primary WHERE game_id = $dup";
+                sessions.Parameters.AddWithValue("$primary", primaryId.ToString("D"));
+                sessions.Parameters.AddWithValue("$dup", duplicateId.ToString("D"));
+                sessions.ExecuteNonQuery();
+            }
+
+            var platformSuffix = duplicate.Platform.ToString();
+            using (var profiles = connection.CreateCommand())
+            {
+                profiles.Transaction = transaction;
+                profiles.CommandText = "UPDATE launch_profiles SET game_id = $primary, is_default = 0, name = $name WHERE id = $profile";
+                profiles.Parameters.AddWithValue("$primary", primaryId.ToString("D"));
+                var nameParameter = profiles.Parameters.Add("$name", SqliteType.Text);
+                var profileParameter = profiles.Parameters.Add("$profile", SqliteType.Text);
+                foreach (var profile in duplicateProfiles)
+                {
+                    var name = profile.Name;
+                    if (primaryProfiles.Any(item => string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase)))
+                        name = $"{name} ({platformSuffix})";
+                    nameParameter.Value = name;
+                    profileParameter.Value = profile.Id.ToString("D");
+                    profiles.ExecuteNonQuery();
+                    primaryProfiles.Add(new LaunchProfileRecord { Id = profile.Id, Name = name });
+                }
+            }
+
+            UpdateGame(connection, primary, transaction);
+
+            using (var delete = connection.CreateCommand())
+            {
+                delete.Transaction = transaction;
+                delete.CommandText = "DELETE FROM games WHERE id = $dup";
+                delete.Parameters.AddWithValue("$dup", duplicateId.ToString("D"));
+                delete.ExecuteNonQuery();
+            }
+
+            transaction.Commit();
+            return true;
+        }
+    }
+
     public void UpdateMetadataLock(Guid id, bool locked)
     {
         lock (_gate)
@@ -816,7 +953,9 @@ public sealed class LibraryRepository
                     arguments = $arguments,
                     executable_path = $exe,
                     working_directory = $work,
-                    is_default = $isDefault
+                    is_default = $isDefault,
+                    pre_launch_command = $preLaunch,
+                    post_exit_command = $postExit
                 WHERE id = $id
                 """;
             BindProfile(command, profile);
@@ -981,20 +1120,49 @@ public sealed class LibraryRepository
                 id, title, platform, genre, install_path, executable_path, working_directory,
                 platform_app_id, cover_path, hero_path, logo_path, added_at, last_played_at,
                 play_time_seconds, is_favorite, sort_order, folder, summary, is_hidden,
-                play_status, progress_note, tags, save_path, auto_backup_saves, metadata_locked)
+                play_status, progress_note, tags, save_path, auto_backup_saves, metadata_locked,
+                bgm_path, screenshots_path, disk_size_bytes, disk_size_updated_at)
             VALUES (
                 $id, $title, $platform, $genre, $install, $exe, $work,
                 $appId, $cover, $hero, $logo, $added, $played,
                 $play, $favorite, $sort, $folder, $summary, $hidden,
-                $playStatus, $progressNote, $tags, $savePath, $autoBackup, $metadataLocked)
+                $playStatus, $progressNote, $tags, $savePath, $autoBackup, $metadataLocked,
+                $bgmPath, $screenshotsPath, $diskSizeBytes, $diskSizeUpdatedAt)
             """;
         BindGame(command, game);
         command.ExecuteNonQuery();
     }
 
-    private static void UpdateGame(SqliteConnection connection, GameRecord game)
+    private static GameRecord? LoadGame(SqliteConnection connection, SqliteTransaction transaction, Guid id)
     {
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT * FROM games WHERE id = $id";
+        command.Parameters.AddWithValue("$id", id.ToString("D"));
+        using var reader = command.ExecuteReader();
+        return reader.Read() ? ReadGame(reader) : null;
+    }
+
+    private static List<LaunchProfileRecord> LoadProfiles(SqliteConnection connection, SqliteTransaction transaction, Guid gameId)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT * FROM launch_profiles WHERE game_id = $game";
+        command.Parameters.AddWithValue("$game", gameId.ToString("D"));
+        using var reader = command.ExecuteReader();
+        var profiles = new List<LaunchProfileRecord>();
+        while (reader.Read())
+            profiles.Add(ReadProfile(reader));
+        return profiles;
+    }
+
+    private static string? FirstFilled(string? current, string? candidate) =>
+        string.IsNullOrWhiteSpace(current) && !string.IsNullOrWhiteSpace(candidate) ? candidate : current;
+
+    private static void UpdateGame(SqliteConnection connection, GameRecord game, SqliteTransaction? transaction = null)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText =
             """
             UPDATE games SET
@@ -1021,7 +1189,11 @@ public sealed class LibraryRepository
                 tags = $tags,
                 save_path = $savePath,
                 auto_backup_saves = $autoBackup,
-                metadata_locked = $metadataLocked
+                metadata_locked = $metadataLocked,
+                bgm_path = $bgmPath,
+                screenshots_path = $screenshotsPath,
+                disk_size_bytes = $diskSizeBytes,
+                disk_size_updated_at = $diskSizeUpdatedAt
             WHERE id = $id
             """;
         BindGame(command, game);
@@ -1034,9 +1206,11 @@ public sealed class LibraryRepository
         command.CommandText =
             """
             INSERT INTO launch_profiles (
-                id, game_id, name, kind, arguments, executable_path, working_directory, is_default)
+                id, game_id, name, kind, arguments, executable_path, working_directory, is_default,
+                pre_launch_command, post_exit_command)
             VALUES (
-                $id, $game, $name, $kind, $arguments, $exe, $work, $isDefault)
+                $id, $game, $name, $kind, $arguments, $exe, $work, $isDefault,
+                $preLaunch, $postExit)
             """;
         BindProfile(command, profile);
         command.Parameters.AddWithValue("$game", profile.GameId.ToString("D"));
@@ -1085,6 +1259,10 @@ public sealed class LibraryRepository
         command.Parameters.AddWithValue("$savePath", string.IsNullOrWhiteSpace(game.SavePath) ? DBNull.Value : game.SavePath.Trim());
         command.Parameters.AddWithValue("$autoBackup", game.AutoBackupSaves ? 1 : 0);
         command.Parameters.AddWithValue("$metadataLocked", game.MetadataLocked ? 1 : 0);
+        command.Parameters.AddWithValue("$bgmPath", string.IsNullOrWhiteSpace(game.BgmPath) ? DBNull.Value : game.BgmPath);
+        command.Parameters.AddWithValue("$screenshotsPath", string.IsNullOrWhiteSpace(game.ScreenshotsPath) ? DBNull.Value : game.ScreenshotsPath);
+        command.Parameters.AddWithValue("$diskSizeBytes", game.DiskSizeBytes);
+        command.Parameters.AddWithValue("$diskSizeUpdatedAt", game.DiskSizeUpdatedAt?.ToString("O") ?? (object)DBNull.Value);
     }
 
     private static void BindProfile(SqliteCommand command, LaunchProfileRecord profile)
@@ -1096,6 +1274,8 @@ public sealed class LibraryRepository
         command.Parameters.AddWithValue("$exe", (object?)profile.ExecutablePath ?? DBNull.Value);
         command.Parameters.AddWithValue("$work", (object?)profile.WorkingDirectory ?? DBNull.Value);
         command.Parameters.AddWithValue("$isDefault", profile.IsDefault ? 1 : 0);
+        command.Parameters.AddWithValue("$preLaunch", string.IsNullOrWhiteSpace(profile.PreLaunchCommand) ? DBNull.Value : profile.PreLaunchCommand);
+        command.Parameters.AddWithValue("$postExit", string.IsNullOrWhiteSpace(profile.PostExitCommand) ? DBNull.Value : profile.PostExitCommand);
     }
 
     private static GameRecord ReadGame(SqliteDataReader reader)
@@ -1127,6 +1307,10 @@ public sealed class LibraryRepository
             SavePath = OptionalString(reader, "save_path"),
             AutoBackupSaves = reader.GetInt32(reader.GetOrdinal("auto_backup_saves")) != 0,
             MetadataLocked = reader.GetInt32(reader.GetOrdinal("metadata_locked")) != 0,
+            BgmPath = OptionalString(reader, "bgm_path"),
+            ScreenshotsPath = OptionalString(reader, "screenshots_path"),
+            DiskSizeBytes = reader.GetInt64(reader.GetOrdinal("disk_size_bytes")),
+            DiskSizeUpdatedAt = OptionalString(reader, "disk_size_updated_at") is string diskAt ? DateTimeOffset.Parse(diskAt) : null,
         };
     }
 
@@ -1142,6 +1326,8 @@ public sealed class LibraryRepository
             ExecutablePath = OptionalString(reader, "executable_path"),
             WorkingDirectory = OptionalString(reader, "working_directory"),
             IsDefault = reader.GetInt32(reader.GetOrdinal("is_default")) != 0,
+            PreLaunchCommand = OptionalString(reader, "pre_launch_command"),
+            PostExitCommand = OptionalString(reader, "post_exit_command"),
         };
     }
 

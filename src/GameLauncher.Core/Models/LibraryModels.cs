@@ -27,6 +27,10 @@ public sealed class GameRecord
     public string? SavePath { get; set; }
     public bool AutoBackupSaves { get; set; }
     public bool MetadataLocked { get; set; }
+    public string? BgmPath { get; set; }
+    public string? ScreenshotsPath { get; set; }
+    public long DiskSizeBytes { get; set; }
+    public DateTimeOffset? DiskSizeUpdatedAt { get; set; }
     public List<LaunchProfileRecord> Profiles { get; set; } = [];
 
     public LaunchProfileRecord? DefaultProfile => Profiles.FirstOrDefault(profile => profile.IsDefault) ?? Profiles.FirstOrDefault();
@@ -65,6 +69,8 @@ public sealed class LaunchProfileRecord
     public string? ExecutablePath { get; set; }
     public string? WorkingDirectory { get; set; }
     public bool IsDefault { get; set; }
+    public string? PreLaunchCommand { get; set; }
+    public string? PostExitCommand { get; set; }
 }
 
 public sealed record ScanProgress(string CurrentPath, int Found, int Visited);

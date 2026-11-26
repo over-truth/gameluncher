@@ -35,7 +35,7 @@
         </Grid.RowDefinitions>
 
         <!-- Header & Controls -->
-        <Grid Padding="32,16,32,8" ColumnSpacing="12">
+        <Grid x:Name="HeaderBar" Padding="32,16,32,8" ColumnSpacing="12">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
@@ -307,16 +307,18 @@
                         </StackPanel>
                     </Grid>
 
-                    <!-- 3 Compact Tabs -->
+                    <!-- 4 Compact Tabs -->
                     <Grid Grid.Row="1" ColumnSpacing="6">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
-                        <Button x:Name="TabOverviewBtn" Grid.Column="0" Content="概览" HorizontalAlignment="Stretch" Style="{StaticResource QuietButton}" Click="OnSelectOverviewTab" />
-                        <Button x:Name="TabLaunchBtn" Grid.Column="1" Content="启动方案" HorizontalAlignment="Stretch" Style="{StaticResource QuietButton}" Click="OnSelectLaunchTab" />
-                        <Button x:Name="TabSaveArtBtn" Grid.Column="2" Content="存档与外观" HorizontalAlignment="Stretch" Style="{StaticResource QuietButton}" Click="OnSelectSaveArtTab" />
+                        <Button x:Name="TabOverviewBtn" Grid.Column="0" Content="概览" HorizontalAlignment="Stretch" Style="{StaticResource QuietButton}" Padding="6,7" FontSize="12" Click="OnSelectOverviewTab" />
+                        <Button x:Name="TabLaunchBtn" Grid.Column="1" Content="启动" HorizontalAlignment="Stretch" Style="{StaticResource QuietButton}" Padding="6,7" FontSize="12" Click="OnSelectLaunchTab" />
+                        <Button x:Name="TabSaveBtn" Grid.Column="2" Content="存档" HorizontalAlignment="Stretch" Style="{StaticResource QuietButton}" Padding="6,7" FontSize="12" Click="OnSelectSaveTab" />
+                        <Button x:Name="TabMediaBtn" Grid.Column="3" Content="外观截图" HorizontalAlignment="Stretch" Style="{StaticResource QuietButton}" Padding="6,7" FontSize="12" Click="OnSelectMediaTab" />
                     </Grid>
 
                     <!-- Tab Content -->
@@ -399,6 +401,22 @@
                                     <TextBox x:Name="WorkBox" Header="工作目录" />
                                     <Button Grid.Column="1" Content="浏览" Style="{StaticResource QuietButton}" VerticalAlignment="Bottom" Click="OnBrowseWork" />
                                 </Grid>
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="PreLaunchBox" Header="启动前自动执行（可选）" PlaceholderText="Mod 管理器 / 手柄工具 / 脚本路径" />
+                                    <Button Grid.Column="1" Content="浏览" Style="{StaticResource QuietButton}" VerticalAlignment="Bottom" Click="OnBrowsePreLaunch" />
+                                </Grid>
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="PostExitBox" Header="退出后自动执行（可选）" PlaceholderText="清理脚本 / 恢复设置工具路径" />
+                                    <Button Grid.Column="1" Content="浏览" Style="{StaticResource QuietButton}" VerticalAlignment="Bottom" Click="OnBrowsePostExit" />
+                                </Grid>
                                 <CheckBox x:Name="DefaultBox" Content="作为默认方案" />
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <Button Content="保存方案" Style="{StaticResource PrimaryButton}" Click="OnSaveProfile" />
@@ -408,13 +426,12 @@
                                 <TextBlock x:Name="LaunchPreview" Foreground="{StaticResource MuteBrush}" TextWrapping="Wrap" FontSize="12" />
                             </StackPanel>
 
-                            <!-- Tab 3: Save Time Machine & Artwork/Metadata -->
-                            <StackPanel x:Name="SaveArtTabPanel" Spacing="14" Visibility="Collapsed">
-                                <!-- Save Time Machine -->
+                            <!-- Tab 3: Save Time Machine -->
+                            <StackPanel x:Name="SaveTabPanel" Spacing="14" Visibility="Collapsed">
                                 <Border Background="#FF181D27" BorderBrush="#FF293040" BorderThickness="1" CornerRadius="10" Padding="14">
                                     <StackPanel Spacing="10">
                                         <TextBlock Text="本地存档时光机" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource GoldBrush}" />
-                                        <TextBox x:Name="SavePathBox" Header="存档目录或单文件路径" PlaceholderText="点击右侧选择本地存档位置" />
+                                        <TextBox x:Name="SavePathBox" Header="存档目录或单文件路径" PlaceholderText="点击下方选择本地存档位置" />
                                         <StackPanel Orientation="Horizontal" Spacing="8">
                                             <Button Content="选文件夹" Style="{StaticResource QuietButton}" Padding="10,6" Click="OnBrowseSaveFolder" />
                                             <Button Content="选单文件" Style="{StaticResource QuietButton}" Padding="10,6" Click="OnBrowseSaveFile" />
@@ -429,7 +446,10 @@
                                         <StackPanel x:Name="BackupsListPanel" Spacing="6" />
                                     </StackPanel>
                                 </Border>
+                            </StackPanel>
 
+                            <!-- Tab 4: Artwork, Ambient BGM & Screenshots -->
+                            <StackPanel x:Name="MediaTabPanel" Spacing="14" Visibility="Collapsed">
                                 <!-- Custom Artwork & Metadata Rematch -->
                                 <Border Background="#FF181D27" BorderBrush="#FF293040" BorderThickness="1" CornerRadius="10" Padding="14">
                                     <StackPanel Spacing="10">
@@ -457,11 +477,69 @@
                                         <TextBlock x:Name="ArtStatusText" FontSize="12" Foreground="{StaticResource GoldBrush}" Visibility="Collapsed" TextWrapping="Wrap" />
                                     </StackPanel>
                                 </Border>
+
+                                <!-- Ambient BGM -->
+                                <Border Background="#FF181D27" BorderBrush="#FF293040" BorderThickness="1" CornerRadius="10" Padding="14">
+                                    <StackPanel Spacing="10">
+                                        <TextBlock Text="展厅氛围音乐（BGM）" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource GoldBrush}" />
+                                        <TextBlock x:Name="BgmTrackText" Text="未设置专属音乐（停留展厅时静默）" FontSize="12" Foreground="{StaticResource MuteBrush}" TextTrimming="CharacterEllipsis" />
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <Button Content="选择音频文件" Style="{StaticResource QuietButton}" Padding="10,6" Click="OnPickBgm" />
+                                            <Button Content="清除" Style="{StaticResource QuietButton}" Padding="10,6" Click="OnClearBgm" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Local Screenshot Gallery -->
+                                <Border Background="#FF181D27" BorderBrush="#FF293040" BorderThickness="1" CornerRadius="10" Padding="14">
+                                    <StackPanel Spacing="10">
+                                        <Grid>
+                                            <StackPanel Spacing="2">
+                                                <TextBlock Text="本地截图画廊" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource GoldBrush}" />
+                                                <TextBlock x:Name="ScreenshotsSummaryText" Text="自动聚合 Steam 与系统游戏栏截图" FontSize="11" Foreground="{StaticResource MuteBrush}" />
+                                            </StackPanel>
+                                            <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" VerticalAlignment="Top">
+                                                <Button Content="指定目录" Style="{StaticResource QuietButton}" Padding="8,4" FontSize="11" Click="OnPickScreenshotsDir" />
+                                                <Button Content="刷新" Style="{StaticResource QuietButton}" Padding="8,4" FontSize="11" Click="OnRefreshScreenshots" />
+                                            </StackPanel>
+                                        </Grid>
+                                        <Grid x:Name="ScreenshotsGrid" ColumnSpacing="6" RowSpacing="6" />
+                                        <TextBlock x:Name="ScreenshotsEmptyText" Text="暂未发现截图，可点击右上角指定自定义截图目录。" FontSize="12" Foreground="{StaticResource MuteBrush}" Visibility="Collapsed" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Border>
                             </StackPanel>
                         </Grid>
                     </ScrollViewer>
                 </Grid>
             </Border>
+
+            <!-- Screenshot Lightbox Overlay -->
+            <Grid x:Name="ScreenshotLightbox" Visibility="Collapsed" Background="#EB07090D">
+                <Grid Margin="36,24" RowSpacing="14">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <Grid>
+                        <StackPanel Spacing="2">
+                            <TextBlock x:Name="LightboxTitleText" FontSize="18" FontWeight="SemiBold" />
+                            <TextBlock x:Name="LightboxMetaText" FontSize="12" Foreground="{StaticResource MuteBrush}" />
+                        </StackPanel>
+                        <Button Content="关闭 (Esc)" Style="{StaticResource QuietButton}" HorizontalAlignment="Right" Click="OnCloseLightbox" />
+                    </Grid>
+                    <Grid Grid.Row="1">
+                        <Image x:Name="LightboxImage" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        <Button Content="‹" FontSize="26" Style="{StaticResource QuietButton}" Width="44" Height="64" HorizontalAlignment="Left" VerticalAlignment="Center" Click="OnLightboxPrev" />
+                        <Button Content="›" FontSize="26" Style="{StaticResource QuietButton}" Width="44" Height="64" HorizontalAlignment="Right" VerticalAlignment="Center" Click="OnLightboxNext" />
+                    </Grid>
+                    <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center">
+                        <Button Content="设为展厅背景 (Hero)" Style="{StaticResource PrimaryButton}" Click="OnLightboxSetHero" />
+                        <Button Content="设为封面" Style="{StaticResource QuietButton}" Click="OnLightboxSetCover" />
+                        <Button Content="在资源管理器中查看" Style="{StaticResource QuietButton}" Click="OnLightboxOpenExplorer" />
+                    </StackPanel>
+                </Grid>
+            </Grid>
 
             <!-- "今天玩什么" Random Picker Overlay -->
             <Grid x:Name="RandomOverlay" Visibility="Collapsed" Background="#CC07090D">

@@ -74,7 +74,8 @@ public sealed class GameItemViewModel : Observable
         get
         {
             var state = IsRunning ? $"{StateBadge}   ·   " : IsMissing ? "未找到   ·   " : "";
-            return $"{state}{PlatformLabel}   ·   {GenreLabel}   ·   {Labels.LastPlayed(_record.LastPlayedAt)}   ·   {Labels.PlayTime(_record.PlayTimeSeconds)}";
+            var size = _record.DiskSizeBytes > 0 ? $"   ·   {Labels.FormatBytes(_record.DiskSizeBytes)}" : "";
+            return $"{state}{PlatformLabel}   ·   {GenreLabel}   ·   {Labels.LastPlayed(_record.LastPlayedAt)}   ·   {Labels.PlayTime(_record.PlayTimeSeconds)}{size}";
         }
     }
 

@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="GameLauncher.Views.StoragePage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Background="Transparent">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Padding="32,20,32,36" Spacing="22">
+            <!-- Header -->
+            <Grid ColumnSpacing="16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Spacing="4">
+                    <TextBlock Text="空间与体检" FontSize="28" FontFamily="Segoe UI Variable Display" />
+                    <TextBlock x:Name="SummaryText" Foreground="{StaticResource MuteBrush}" TextWrapping="Wrap" />
+                </StackPanel>
+                <StackPanel
+                    Grid.Column="1"
+                    Orientation="Horizontal"
+                    Spacing="8"
+                    VerticalAlignment="Center">
+                    <Button x:Name="ScanButton" Content="扫描占用空间" Style="{StaticResource PrimaryButton}" Click="OnScan" />
+                    <Button x:Name="RescanButton" Content="全部重扫" Style="{StaticResource QuietButton}" Click="OnRescan" />
+                </StackPanel>
+            </Grid>
+
+            <!-- Scan progress -->
+            <StackPanel x:Name="ProgressArea" Spacing="6" Visibility="Collapsed">
+                <ProgressBar
+                    x:Name="ScanProgressBar"
+                    IsIndeterminate="True"
+                    Foreground="{StaticResource GoldBrush}"
+                    Background="#FF1D222D"
+                    Height="6"
+                    CornerRadius="3" />
+                <TextBlock x:Name="ProgressText" FontSize="12" Foreground="{StaticResource MuteBrush}" TextWrapping="Wrap" />
+            </StackPanel>
+
+            <!-- Section 1: Drives -->
+            <StackPanel Spacing="12">
+                <TextBlock Text="磁盘空间雷达" FontSize="18" FontWeight="SemiBold" />
+                <StackPanel x:Name="DrivesPanel" Spacing="12" />
+            </StackPanel>
+
+            <!-- Largest games / Dusty games -->
+            <Grid ColumnSpacing="16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="1.1*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <Border Grid.Column="0" Background="#FF141820" BorderBrush="#FF242833" BorderThickness="1" CornerRadius="12" Padding="20,18">
+                    <StackPanel Spacing="12">
+                        <TextBlock Text="硬盘巨无霸排行" FontSize="16" FontWeight="SemiBold" />
+                        <StackPanel x:Name="LargestGamesPanel" Spacing="8" />
+                        <TextBlock x:Name="LargestEmpty" Text="还没有测量到游戏体积，扫描一次就知道了。" Foreground="{StaticResource MuteBrush}" Visibility="Collapsed" />
+                    </StackPanel>
+                </Border>
+
+                <Border Grid.Column="1" Background="#FF141820" BorderBrush="#FF242833" BorderThickness="1" CornerRadius="12" Padding="20,18">
+                    <StackPanel Spacing="12">
+                        <TextBlock Text="大体积吃灰预警" FontSize="16" FontWeight="SemiBold" />
+                        <StackPanel x:Name="DustyGamesPanel" Spacing="6" />
+                        <TextBlock x:Name="DustyEmpty" Text="没有大体积吃灰游戏，硬盘很健康。" Foreground="{StaticResource MuteBrush}" Visibility="Collapsed" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- Section 2: Library health -->
+            <StackPanel x:Name="HealthSection" Spacing="16">
+                <TextBlock Text="库健康体检" FontSize="18" FontWeight="SemiBold" />
+
+                <!-- A. Duplicates -->
+                <Border Background="#FF141820" BorderBrush="#FF242833" BorderThickness="1" CornerRadius="12" Padding="20,18">
+                    <StackPanel Spacing="12">
+                        <TextBlock Text="跨平台重复游戏" FontSize="16" FontWeight="SemiBold" />
+                        <StackPanel x:Name="DuplicatesPanel" Spacing="14" />
+                        <TextBlock x:Name="DuplicatesEmpty" Text="没有发现重复游戏条目。" Foreground="{StaticResource MuteBrush}" Visibility="Collapsed" />
+                    </StackPanel>
+                </Border>
+
+                <!-- B. Missing paths -->
+                <Border Background="#FF141820" BorderBrush="#FF242833" BorderThickness="1" CornerRadius="12" Padding="20,18">
+                    <StackPanel Spacing="12">
+                        <TextBlock Text="失效路径 / 未找到的游戏" FontSize="16" FontWeight="SemiBold" />
+                        <StackPanel x:Name="MissingPanel" Spacing="10" />
+                        <TextBlock x:Name="MissingEmpty" Text="所有游戏路径均有效。" Foreground="{StaticResource MuteBrush}" Visibility="Collapsed" />
+                    </StackPanel>
+                </Border>
+
+                <!-- C. Missing artwork -->
+                <Border Background="#FF141820" BorderBrush="#FF242833" BorderThickness="1" CornerRadius="12" Padding="20,14">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="MissingArtText" FontSize="13" VerticalAlignment="Center" TextWrapping="Wrap" />
+                        <Button
+                            x:Name="MissingArtButton"
+                            Grid.Column="1"
+                            Content="补第一张"
+                            Style="{StaticResource QuietButton}"
+                            VerticalAlignment="Center"
+                            Click="OnOpenMissingArt" />
+                    </Grid>
+                </Border>
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

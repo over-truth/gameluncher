@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices.WindowsRuntime;
 using GameLauncher;
 using GameLauncher.Core.Launching;
+using GameLauncher.Core.Media;
 using GameLauncher.Core.Metadata;
 using GameLauncher.Core.Models;
 using GameLauncher.Core.Search;
@@ -58,14 +59,22 @@ public sealed partial class LibraryPage : Page
     private Guid? _activeCustomShelfId;
 
     private int _gridDensity = 1; // 0=Small, 1=Medium, 2=Large
-    private int _detailTab; // 0=Overview, 1=Launch, 2=SaveArt
+    private int _detailTab; // 0=Overview, 1=Launch, 2=Save, 3=Media
+    private bool _bigPicture;
     private GameItemViewModel? _selectedItem;
     private bool _suspend;
     private CancellationTokenSource? _enrich;
     private CancellationTokenSource? _accentCts;
     private CancellationTokenSource? _randomCts;
+    private CancellationTokenSource? _shotsCts;
     private (Guid Id, string? Problem)? _reveal;
     private ImageSource? _currentBackdrop;
+
+    private readonly List<Action> _shelfCycleActions = [];
+    private int _activeShelfIndex;
+
+    private IReadOnlyList<ScreenshotItem> _screenshots = [];
+    private int _lightboxIndex;
 
     private RandomScope _randomScope = RandomScope.AllPlayable;
     private GameItemViewModel? _randomPicked;
@@ -101,10 +110,190 @@ public sealed partial class LibraryPage : Page
             _enrich?.Cancel();
             _accentCts?.Cancel();
             _randomCts?.Cancel();
+            _shotsCts?.Cancel();
+            App.Music.PreviewGame(null);
         };
     }
 
     public GameItemViewModel? Current => _selectedItem ?? (Filmstrip.SelectedItem as GameItemViewModel);
+
+    public string CurrentGamepadHint
+    {
+        get
+        {
+            if (ScreenshotLightbox.Visibility == Visibility.Visible)
+                return "[←/→] 切换截图   [A] 设为展厅背景   [B] 关闭预览";
+            if (RandomOverlay.Visibility == Visibility.Visible)
+                return "[A] 就玩它   [Y] 再抽一次   [←/→] 换范围   [B] 关闭";
+            if (DetailPane.Visibility == Visibility.Visible)
+                return "[A] 启动   [LB/RB] 切换详情分页   [X/B] 关闭详情";
+            return "[←/→] 切游戏   [A] 启动   [X] 详情   [Y] 抽游   [LB/RB] 切货架   [Menu] 快启   [View] 全屏";
+        }
+    }
+
+    public void SetBigPictureMode(bool enabled)
+    {
+        _bigPicture = enabled;
+        HeaderBar.Visibility = enabled ? Visibility.Collapsed : Visibility.Visible;
+        if (enabled)
+        {
+            _hall = true;
+            DetailPane.Visibility = Visibility.Collapsed;
+        }
+
+        Present();
+    }
+
+    public bool HandleGamepad(GamepadAction action)
+    {
+        if (ScreenshotLightbox.Visibility == Visibility.Visible)
+        {
+            switch (action)
+            {
+                case GamepadAction.Left:
+                    StepLightbox(-1);
+                    return true;
+                case GamepadAction.Right:
+                    StepLightbox(1);
+                    return true;
+                case GamepadAction.Confirm:
+                    OnLightboxSetHero(this, new RoutedEventArgs());
+                    return true;
+                case GamepadAction.Back:
+                    CloseLightbox();
+                    return true;
+            }
+
+            return true;
+        }
+
+        if (RandomOverlay.Visibility == Visibility.Visible)
+        {
+            switch (action)
+            {
+                case GamepadAction.Confirm:
+                    if (_randomPicked is not null)
+                        OnPlayRandom(this, new RoutedEventArgs());
+                    return true;
+                case GamepadAction.Random:
+                    _ = SpinRandomAsync();
+                    return true;
+                case GamepadAction.Left:
+                    CycleRandomScope(-1);
+                    return true;
+                case GamepadAction.Right:
+                    CycleRandomScope(1);
+                    return true;
+                case GamepadAction.Back:
+                    CloseRandomOverlay();
+                    return true;
+            }
+
+            return true;
+        }
+
+        if (DetailPane.Visibility == Visibility.Visible)
+        {
+            switch (action)
+            {
+                case GamepadAction.Back:
+                case GamepadAction.Details:
+                    DetailPane.Visibility = Visibility.Collapsed;
+                    return true;
+                case GamepadAction.PrevShelf:
+                    SelectDetailTab((_detailTab + 3) % 4);
+                    return true;
+                case GamepadAction.NextShelf:
+                    SelectDetailTab((_detailTab + 1) % 4);
+                    return true;
+                case GamepadAction.Confirm:
+                    if (Current is not null)
+                        _ = PrimaryAction(Current);
+                    return true;
+            }
+        }
+
+        switch (action)
+        {
+            case GamepadAction.Left:
+                MoveSelection(-1);
+                return true;
+            case GamepadAction.Right:
+                MoveSelection(1);
+                return true;
+            case GamepadAction.Up:
+                if (!_hall)
+                    MoveSelection(-4);
+                return true;
+            case GamepadAction.Down:
+                if (!_hall)
+                    MoveSelection(4);
+                return true;
+            case GamepadAction.Confirm:
+                if (Current is not null)
+                    _ = PrimaryAction(Current);
+                return true;
+            case GamepadAction.Details:
+                OnToggleDetail(this, new RoutedEventArgs());
+                return true;
+            case GamepadAction.Random:
+                OpenRandomPicker();
+                return true;
+            case GamepadAction.PrevShelf:
+                CycleShelf(-1);
+                return true;
+            case GamepadAction.NextShelf:
+                CycleShelf(1);
+                return true;
+            case GamepadAction.Back:
+                if (DetailPane.Visibility == Visibility.Visible)
+                {
+                    DetailPane.Visibility = Visibility.Collapsed;
+                    return true;
+                }
+
+                if (_activeBuiltIn != BuiltInShelf.All || _tagFilter is not null)
+                {
+                    ClearShelfFilters();
+                    ApplyFilter();
+                    return true;
+                }
+
+                return false;
+            default:
+                return false;
+        }
+    }
+
+    private void MoveSelection(int delta)
+    {
+        if (_shown.Count == 0)
+            return;
+        var index = Current is null ? 0 : _shown.IndexOf(Current);
+        if (index < 0)
+            index = 0;
+        var next = Math.Clamp(index + delta, 0, _shown.Count - 1);
+        SelectGame(_shown[next], scrollFilmstrip: true);
+        if (!_hall)
+            Covers.ScrollIntoView(_shown[next]);
+    }
+
+    private void CycleShelf(int delta)
+    {
+        if (_shelfCycleActions.Count == 0)
+            return;
+        var next = (_activeShelfIndex + delta + _shelfCycleActions.Count) % _shelfCycleActions.Count;
+        _shelfCycleActions[next]();
+    }
+
+    private void CycleRandomScope(int delta)
+    {
+        var values = Enum.GetValues<RandomScope>();
+        var idx = Array.IndexOf(values, _randomScope);
+        _randomScope = values[(idx + delta + values.Length) % values.Length];
+        RebuildRandomScopes();
+        _ = SpinRandomAsync();
+    }
 
     public void ReloadExternal() => Reload();
 
@@ -123,6 +312,29 @@ public sealed partial class LibraryPage : Page
 
     public bool HandleKey(VirtualKey key, bool ctrl)
     {
+        if (ScreenshotLightbox.Visibility == Visibility.Visible)
+        {
+            if (key == VirtualKey.Escape)
+            {
+                CloseLightbox();
+                return true;
+            }
+
+            if (key == VirtualKey.Left)
+            {
+                StepLightbox(-1);
+                return true;
+            }
+
+            if (key == VirtualKey.Right)
+            {
+                StepLightbox(1);
+                return true;
+            }
+
+            return true;
+        }
+
         if (RandomOverlay.Visibility == Visibility.Visible)
         {
             if (key == VirtualKey.Escape)
@@ -544,39 +756,49 @@ public sealed partial class LibraryPage : Page
     private void RebuildShelvesBar()
     {
         ShelvesBar.Children.Clear();
+        _shelfCycleActions.Clear();
+        _activeShelfIndex = 0;
 
         var playingCount = _all.Count(g => g.Record.PlayStatus == PlayStatus.Playing);
         var unplayedCount = _all.Count(g => g.Record.PlayTimeSeconds == 0 && g.Record.LastPlayedAt is null);
         var completedCount = _all.Count(g => g.Record.PlayStatus == PlayStatus.Completed);
         var favCount = _all.Count(g => g.Record.IsFavorite);
 
-        AddShelfPill($"全部 ({_all.Count})", _activeBuiltIn == BuiltInShelf.All && _tagFilter is null, () =>
+        void RegisterShelf(string label, bool active, Action action)
+        {
+            if (active)
+                _activeShelfIndex = _shelfCycleActions.Count;
+            _shelfCycleActions.Add(action);
+            AddShelfPill(label, active, action);
+        }
+
+        RegisterShelf($"全部 ({_all.Count})", _activeBuiltIn == BuiltInShelf.All && _tagFilter is null, () =>
         {
             ClearShelfFilters();
             ApplyFilter();
         });
-        AddShelfPill($"正在玩 ({playingCount})", _activeBuiltIn == BuiltInShelf.Playing, () =>
+        RegisterShelf($"正在玩 ({playingCount})", _activeBuiltIn == BuiltInShelf.Playing, () =>
         {
             ClearShelfFilters();
             _activeBuiltIn = BuiltInShelf.Playing;
             _statusFilter = PlayStatus.Playing;
             ApplyFilter();
         });
-        AddShelfPill($"吃灰未玩 ({unplayedCount})", _activeBuiltIn == BuiltInShelf.Unplayed, () =>
+        RegisterShelf($"吃灰未玩 ({unplayedCount})", _activeBuiltIn == BuiltInShelf.Unplayed, () =>
         {
             ClearShelfFilters();
             _activeBuiltIn = BuiltInShelf.Unplayed;
             _unplayedOnly = true;
             ApplyFilter();
         });
-        AddShelfPill($"已通关 ({completedCount})", _activeBuiltIn == BuiltInShelf.Completed, () =>
+        RegisterShelf($"已通关 ({completedCount})", _activeBuiltIn == BuiltInShelf.Completed, () =>
         {
             ClearShelfFilters();
             _activeBuiltIn = BuiltInShelf.Completed;
             _statusFilter = PlayStatus.Completed;
             ApplyFilter();
         });
-        AddShelfPill($"收藏 ({favCount})", _activeBuiltIn == BuiltInShelf.Favorites, () =>
+        RegisterShelf($"收藏 ({favCount})", _activeBuiltIn == BuiltInShelf.Favorites, () =>
         {
             ClearShelfFilters();
             _activeBuiltIn = BuiltInShelf.Favorites;
@@ -588,7 +810,11 @@ public sealed partial class LibraryPage : Page
         {
             var captured = shelf;
             var active = _activeBuiltIn == BuiltInShelf.Custom && _activeCustomShelfId == captured.Id;
-            var btn = AddShelfPill($"★ {captured.Name}", active, () => ApplyCustomShelf(captured));
+            if (active)
+                _activeShelfIndex = _shelfCycleActions.Count;
+            Action run = () => ApplyCustomShelf(captured);
+            _shelfCycleActions.Add(run);
+            var btn = AddShelfPill($"★ {captured.Name}", active, run);
             var menu = new MenuFlyout();
             menu.Items.Add(Item("删除此货架", "\uE74D", () =>
             {
@@ -806,6 +1032,7 @@ public sealed partial class LibraryPage : Page
         PaintHeroNote(vm);
         SetBackdrop(vm);
         Fade();
+        App.Music.PreviewGame(vm.Record);
     }
 
     private void RebuildHeroBadges(GameItemViewModel vm)
@@ -999,7 +1226,7 @@ public sealed partial class LibraryPage : Page
 
     private void RebuildContinue()
     {
-        if (IsFiltering || _all.Count == 0)
+        if (_bigPicture || IsFiltering || _all.Count == 0)
         {
             ContinuePanel.Visibility = Visibility.Collapsed;
             return;
@@ -1435,21 +1662,26 @@ public sealed partial class LibraryPage : Page
 
     private void OnSelectOverviewTab(object sender, RoutedEventArgs e) => SelectDetailTab(0);
     private void OnSelectLaunchTab(object sender, RoutedEventArgs e) => SelectDetailTab(1);
-    private void OnSelectSaveArtTab(object sender, RoutedEventArgs e) => SelectDetailTab(2);
+    private void OnSelectSaveTab(object sender, RoutedEventArgs e) => SelectDetailTab(2);
+    private void OnSelectMediaTab(object sender, RoutedEventArgs e) => SelectDetailTab(3);
 
     private void SelectDetailTab(int index)
     {
         _detailTab = index;
         OverviewTabPanel.Visibility = index == 0 ? Visibility.Visible : Visibility.Collapsed;
         LaunchTabPanel.Visibility = index == 1 ? Visibility.Visible : Visibility.Collapsed;
-        SaveArtTabPanel.Visibility = index == 2 ? Visibility.Visible : Visibility.Collapsed;
+        SaveTabPanel.Visibility = index == 2 ? Visibility.Visible : Visibility.Collapsed;
+        MediaTabPanel.Visibility = index == 3 ? Visibility.Visible : Visibility.Collapsed;
 
         TabOverviewBtn.Opacity = index == 0 ? 1 : 0.55;
         TabLaunchBtn.Opacity = index == 1 ? 1 : 0.55;
-        TabSaveArtBtn.Opacity = index == 2 ? 1 : 0.55;
+        TabSaveBtn.Opacity = index == 2 ? 1 : 0.55;
+        TabMediaBtn.Opacity = index == 3 ? 1 : 0.55;
 
         if (index == 2 && Current is not null)
             RefreshBackupsList(Current);
+        if (index == 3 && Current is not null)
+            RefreshScreenshotsAsync(Current);
     }
 
     private void PopulateDetail(GameItemViewModel vm)
@@ -1463,6 +1695,7 @@ public sealed partial class LibraryPage : Page
         SavePathBox.Text = vm.Record.SavePath ?? "";
         AutoBackupBox.IsChecked = vm.Record.AutoBackupSaves;
         LockMetadataBox.IsChecked = vm.Record.MetadataLocked;
+        PaintBgmLabel(vm.Record);
 
         ProfileBox.ItemsSource = null;
         ProfileBox.ItemsSource = vm.Record.Profiles;
@@ -1472,8 +1705,244 @@ public sealed partial class LibraryPage : Page
         LoadProfileFields();
         RebuildDetailTags(vm);
         RefreshBackupsList(vm);
+        if (_detailTab == 3)
+            RefreshScreenshotsAsync(vm);
         SaveStatusText.Visibility = Visibility.Collapsed;
         ArtStatusText.Visibility = Visibility.Collapsed;
+    }
+
+    private void PaintBgmLabel(GameRecord record)
+    {
+        var track = App.Music.ResolveTrack(record);
+        BgmTrackText.Text = string.IsNullOrWhiteSpace(track)
+            ? "未设置专属音乐（停留展厅时静默）"
+            : $"当前曲目：{Path.GetFileName(track)}";
+    }
+
+    private async void OnPickBgm(object sender, RoutedEventArgs e)
+    {
+        if (Current is null)
+            return;
+        var picker = new FileOpenPicker();
+        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(App.Window));
+        picker.FileTypeFilter.Add(".mp3");
+        picker.FileTypeFilter.Add(".wav");
+        picker.FileTypeFilter.Add(".flac");
+        picker.FileTypeFilter.Add(".m4a");
+        picker.FileTypeFilter.Add(".ogg");
+        var file = await picker.PickSingleFileAsync();
+        if (file is null)
+            return;
+
+        var copied = App.Music.ImportTrack(Current.Record.Id, file.Path);
+        App.Library.UpdateBgmPath(Current.Record.Id, copied);
+        var fresh = App.Library.Get(Current.Record.Id);
+        if (fresh is not null)
+        {
+            Current.Refresh(fresh);
+            PaintBgmLabel(fresh);
+            App.Music.PreviewGame(fresh);
+        }
+    }
+
+    private void OnClearBgm(object sender, RoutedEventArgs e)
+    {
+        if (Current is null)
+            return;
+        App.Library.UpdateBgmPath(Current.Record.Id, null);
+        var fresh = App.Library.Get(Current.Record.Id);
+        if (fresh is not null)
+        {
+            Current.Refresh(fresh);
+            PaintBgmLabel(fresh);
+            App.Music.PreviewGame(fresh);
+        }
+    }
+
+    // ---- Local Screenshot Gallery & Lightbox ----
+
+    private async void OnPickScreenshotsDir(object sender, RoutedEventArgs e)
+    {
+        if (Current is null)
+            return;
+        var picker = new FolderPicker();
+        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(App.Window));
+        picker.FileTypeFilter.Add("*");
+        var folder = await picker.PickSingleFolderAsync();
+        if (folder is null)
+            return;
+        App.Library.UpdateScreenshotsPath(Current.Record.Id, folder.Path);
+        var fresh = App.Library.Get(Current.Record.Id);
+        if (fresh is not null)
+            Current.Refresh(fresh);
+        RefreshScreenshotsAsync(Current);
+    }
+
+    private void OnRefreshScreenshots(object sender, RoutedEventArgs e)
+    {
+        if (Current is not null)
+            RefreshScreenshotsAsync(Current);
+    }
+
+    private void RefreshScreenshotsAsync(GameItemViewModel vm)
+    {
+        _shotsCts?.Cancel();
+        _shotsCts = new CancellationTokenSource();
+        var token = _shotsCts.Token;
+        var record = vm.Record;
+
+        ScreenshotsGrid.Children.Clear();
+        ScreenshotsGrid.RowDefinitions.Clear();
+        ScreenshotsGrid.ColumnDefinitions.Clear();
+        ScreenshotsSummaryText.Text = "正在发现本地截图…";
+        ScreenshotsEmptyText.Visibility = Visibility.Collapsed;
+
+        _ = Task.Run(() => ScreenshotDiscoveryService.Discover(record, maxCount: 24), token)
+            .ContinueWith(task =>
+            {
+                if (token.IsCancellationRequested || task.IsFaulted)
+                    return;
+                var items = task.Result;
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (token.IsCancellationRequested || !ReferenceEquals(Current, vm))
+                        return;
+                    _screenshots = items;
+                    RenderScreenshots(items);
+                });
+            }, TaskScheduler.Default);
+    }
+
+    private void RenderScreenshots(IReadOnlyList<ScreenshotItem> items)
+    {
+        ScreenshotsGrid.Children.Clear();
+        ScreenshotsGrid.RowDefinitions.Clear();
+        ScreenshotsGrid.ColumnDefinitions.Clear();
+
+        if (items.Count == 0)
+        {
+            ScreenshotsSummaryText.Text = "自动聚合 Steam 与系统游戏栏截图";
+            ScreenshotsEmptyText.Visibility = Visibility.Visible;
+            return;
+        }
+
+        ScreenshotsSummaryText.Text = $"已发现 {items.Count} 张截图 · 点击查看大图或设为展厅背景";
+        ScreenshotsEmptyText.Visibility = Visibility.Collapsed;
+
+        const int cols = 3;
+        for (var c = 0; c < cols; c++)
+            ScreenshotsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var rows = (items.Count + cols - 1) / cols;
+        for (var r = 0; r < rows; r++)
+            ScreenshotsGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(72) });
+
+        for (var i = 0; i < items.Count; i++)
+        {
+            var shot = items[i];
+            var idx = i;
+            var img = new Border
+            {
+                CornerRadius = new CornerRadius(6),
+                Background = new ImageBrush
+                {
+                    ImageSource = new BitmapImage
+                    {
+                        DecodePixelWidth = 220,
+                        UriSource = new Uri(Path.GetFullPath(shot.FilePath)),
+                    },
+                    Stretch = Stretch.UniformToFill,
+                },
+            };
+            var btn = new Button
+            {
+                Content = img,
+                Padding = new Thickness(0),
+                BorderThickness = new Thickness(1),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(255, 42, 48, 62)),
+                CornerRadius = new CornerRadius(6),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                VerticalAlignment = VerticalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                VerticalContentAlignment = VerticalAlignment.Stretch,
+            };
+            HandCursor.Apply(btn);
+            ToolTipService.SetToolTip(btn, $"{shot.Source} · {shot.TakenAt:yyyy-MM-dd HH:mm}");
+            btn.Click += (_, _) => OpenLightbox(idx);
+            Grid.SetRow(btn, i / cols);
+            Grid.SetColumn(btn, i % cols);
+            ScreenshotsGrid.Children.Add(btn);
+        }
+    }
+
+    private void OpenLightbox(int index)
+    {
+        if (_screenshots.Count == 0)
+            return;
+        _lightboxIndex = Math.Clamp(index, 0, _screenshots.Count - 1);
+        ScreenshotLightbox.Visibility = Visibility.Visible;
+        ShowLightboxImage();
+    }
+
+    private void CloseLightbox() => ScreenshotLightbox.Visibility = Visibility.Collapsed;
+
+    private void StepLightbox(int delta)
+    {
+        if (_screenshots.Count == 0)
+            return;
+        _lightboxIndex = (_lightboxIndex + delta + _screenshots.Count) % _screenshots.Count;
+        ShowLightboxImage();
+    }
+
+    private void ShowLightboxImage()
+    {
+        if (_lightboxIndex < 0 || _lightboxIndex >= _screenshots.Count)
+            return;
+        var shot = _screenshots[_lightboxIndex];
+        LightboxTitleText.Text = $"{Current?.Title ?? "截图"}  ({_lightboxIndex + 1} / {_screenshots.Count})";
+        LightboxMetaText.Text = $"{shot.Source}  ·  {shot.TakenAt:yyyy-MM-dd HH:mm}  ·  {Labels.FormatBytes(shot.SizeBytes)}";
+        LightboxImage.Source = new BitmapImage
+        {
+            DecodePixelWidth = 1920,
+            UriSource = new Uri(Path.GetFullPath(shot.FilePath)),
+        };
+    }
+
+    private void OnCloseLightbox(object sender, RoutedEventArgs e) => CloseLightbox();
+    private void OnLightboxPrev(object sender, RoutedEventArgs e) => StepLightbox(-1);
+    private void OnLightboxNext(object sender, RoutedEventArgs e) => StepLightbox(1);
+
+    private void OnLightboxSetHero(object sender, RoutedEventArgs e)
+    {
+        if (Current is null || _lightboxIndex < 0 || _lightboxIndex >= _screenshots.Count)
+            return;
+        var shot = _screenshots[_lightboxIndex];
+        var cached = App.Metadata.ImportLocalArtwork(Current.Record.Id, shot.FilePath, "hero");
+        ApplyCustomArtSlot(Current, "hero", cached);
+        CloseLightbox();
+    }
+
+    private void OnLightboxSetCover(object sender, RoutedEventArgs e)
+    {
+        if (Current is null || _lightboxIndex < 0 || _lightboxIndex >= _screenshots.Count)
+            return;
+        var shot = _screenshots[_lightboxIndex];
+        var cached = App.Metadata.ImportLocalArtwork(Current.Record.Id, shot.FilePath, "cover");
+        ApplyCustomArtSlot(Current, "cover", cached);
+        CloseLightbox();
+    }
+
+    private void OnLightboxOpenExplorer(object sender, RoutedEventArgs e)
+    {
+        if (_lightboxIndex < 0 || _lightboxIndex >= _screenshots.Count)
+            return;
+        var path = _screenshots[_lightboxIndex].FilePath;
+        Process.Start(new ProcessStartInfo
+        {
+            FileName = "explorer.exe",
+            Arguments = $"/select,\"{path}\"",
+            UseShellExecute = true,
+        });
     }
 
     private void OnDetailStatusChanged(object sender, SelectionChangedEventArgs e)
@@ -2332,6 +2801,8 @@ public sealed partial class LibraryPage : Page
         ArgsBox.Text = profile.Arguments;
         ExeBox.Text = profile.ExecutablePath ?? Current.Record.ExecutablePath ?? "";
         WorkBox.Text = profile.WorkingDirectory ?? Current.Record.WorkingDirectory ?? Current.Record.InstallPath;
+        PreLaunchBox.Text = profile.PreLaunchCommand ?? "";
+        PostExitBox.Text = profile.PostExitCommand ?? "";
         DefaultBox.IsChecked = profile.IsDefault;
         LaunchPreview.Text = PlatformLaunch.Describe(Current.Record, profile);
         _suspend = false;
@@ -2348,6 +2819,8 @@ public sealed partial class LibraryPage : Page
         profile.Arguments = ArgsBox.Text.Trim();
         profile.ExecutablePath = string.IsNullOrWhiteSpace(ExeBox.Text) ? null : ExeBox.Text.Trim();
         profile.WorkingDirectory = string.IsNullOrWhiteSpace(WorkBox.Text) ? null : WorkBox.Text.Trim();
+        profile.PreLaunchCommand = string.IsNullOrWhiteSpace(PreLaunchBox.Text) ? null : PreLaunchBox.Text.Trim();
+        profile.PostExitCommand = string.IsNullOrWhiteSpace(PostExitBox.Text) ? null : PostExitBox.Text.Trim();
         profile.IsDefault = DefaultBox.IsChecked == true || Current.Record.Profiles.Count == 1;
         App.Library.UpdateProfile(profile);
         var fresh = App.Library.Get(Current.Record.Id);
@@ -2439,6 +2912,32 @@ public sealed partial class LibraryPage : Page
         var folder = await picker.PickSingleFolderAsync();
         if (folder is not null)
             WorkBox.Text = folder.Path;
+    }
+
+    private async void OnBrowsePreLaunch(object sender, RoutedEventArgs e)
+    {
+        var picked = await PickHookFileAsync();
+        if (picked is not null)
+            PreLaunchBox.Text = picked;
+    }
+
+    private async void OnBrowsePostExit(object sender, RoutedEventArgs e)
+    {
+        var picked = await PickHookFileAsync();
+        if (picked is not null)
+            PostExitBox.Text = picked;
+    }
+
+    private static async Task<string?> PickHookFileAsync()
+    {
+        var picker = new FileOpenPicker();
+        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(App.Window));
+        picker.FileTypeFilter.Add(".exe");
+        picker.FileTypeFilter.Add(".bat");
+        picker.FileTypeFilter.Add(".cmd");
+        picker.FileTypeFilter.Add(".ps1");
+        var file = await picker.PickSingleFileAsync();
+        return file?.Path;
     }
 
     private void GoScan(object sender, RoutedEventArgs e) => Frame.Navigate(typeof(ScanPage));

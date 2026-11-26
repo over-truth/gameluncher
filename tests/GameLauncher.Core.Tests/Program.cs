@@ -1,12 +1,14 @@
 using GameLauncher.Core.Data;
 using Microsoft.Data.Sqlite;
 using GameLauncher.Core.Launching;
+using GameLauncher.Core.Media;
 using GameLauncher.Core.Metadata;
 using GameLauncher.Core.Models;
 using GameLauncher.Core.Saves;
 using GameLauncher.Core.Scanning;
 using GameLauncher.Core.Search;
 using GameLauncher.Core.Stats;
+using GameLauncher.Core.Storage;
 
 int failed = 0;
 
@@ -474,6 +476,319 @@ finally
     try
     {
         Directory.Delete(phaseRoot, recursive: true);
+    }
+    catch (IOException)
+    {
+    }
+}
+
+// Phase 3 core tests: storage radar, library health, screenshot discovery, merge and property round-trips
+var phase3Root = Path.Combine(Path.GetTempPath(), "gamelauncher-phase3-" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(phase3Root);
+try
+{
+    var repo3 = new LibraryRepository(Path.Combine(phase3Root, "lib.db"));
+    repo3.Initialize();
+
+    var soloDir = Path.Combine(phase3Root, "SoloGame");
+    Directory.CreateDirectory(soloDir);
+    WriteExe(Path.Combine(soloDir, "SoloGame.exe"), 4096);
+    repo3.AddOrUpgrade(new DetectedGame
+    {
+        Title = "Solo Game",
+        Platform = GamePlatform.Standalone,
+        InstallPath = soloDir,
+        ExecutablePath = Path.Combine(soloDir, "SoloGame.exe"),
+        Confidence = DetectionConfidence.High,
+    });
+    var solo = repo3.ListGames().Single(game => game.Title == "Solo Game");
+
+    repo3.UpdateBgmPath(solo.Id, @"D:\Music\solo.mp3");
+    repo3.UpdateScreenshotsPath(solo.Id, @"D:\Shots\Solo");
+    repo3.UpdateDiskSize(solo.Id, 123_456_789, DateTimeOffset.Now.AddDays(-1));
+    var withPaths = repo3.Get(solo.Id)!;
+    Check(withPaths.BgmPath == @"D:\Music\solo.mp3" && withPaths.ScreenshotsPath == @"D:\Shots\Solo", "bgm and screenshots path persisted");
+    Check(withPaths.DiskSizeBytes == 123_456_789 && withPaths.DiskSizeUpdatedAt is not null, "disk size persisted");
+    repo3.UpdateBgmPath(solo.Id, null);
+    repo3.UpdateScreenshotsPath(solo.Id, "   ");
+    var clearedPaths = repo3.Get(solo.Id)!;
+    Check(clearedPaths.BgmPath is null && clearedPaths.ScreenshotsPath is null, "bgm and screenshots path cleared");
+
+    var preSolo = solo.Profiles[0];
+    preSolo.PreLaunchCommand = @"C:\Tools\pre.bat";
+    preSolo.PostExitCommand = @"C:\Tools\post.bat";
+    repo3.UpdateProfile(preSolo);
+    var withCommands = repo3.Get(solo.Id)!.Profiles.Single(item => item.Id == preSolo.Id);
+    Check(
+        withCommands.PreLaunchCommand == @"C:\Tools\pre.bat" && withCommands.PostExitCommand == @"C:\Tools\post.bat",
+        "pre-launch and post-exit commands round-trip");
+
+    // ComputeDirectoryBytes
+    var bytesDir = Path.Combine(phase3Root, "BytesDir");
+    Directory.CreateDirectory(bytesDir);
+    Directory.CreateDirectory(Path.Combine(bytesDir, "nested", "deeper"));
+    WriteExe(Path.Combine(bytesDir, "a.bin"), 1000);
+    WriteExe(Path.Combine(bytesDir, "nested", "b.bin"), 2000);
+    WriteExe(Path.Combine(bytesDir, "nested", "deeper", "c.bin"), 3000);
+    Check(StorageRadarService.ComputeDirectoryBytes(bytesDir) == 6000, "compute directory bytes sums nested files");
+    Check(StorageRadarService.ComputeDirectoryBytes(Path.Combine(phase3Root, "nope")) == 0, "compute directory bytes ignores missing dir");
+
+    // MeasureAllAsync + BuildReport
+    var measureDir = Path.Combine(phase3Root, "MeasureGame");
+    Directory.CreateDirectory(Path.Combine(measureDir, "data"));
+    WriteExe(Path.Combine(measureDir, "MeasureGame.exe"), 512);
+    WriteExe(Path.Combine(measureDir, "data", "pack.pak"), 2048);
+    repo3.AddOrUpgrade(new DetectedGame
+    {
+        Title = "Measure Game",
+        Platform = GamePlatform.Standalone,
+        InstallPath = measureDir,
+        ExecutablePath = Path.Combine(measureDir, "MeasureGame.exe"),
+        Confidence = DetectionConfidence.High,
+    });
+    var measure = repo3.ListGames().Single(game => game.Title == "Measure Game");
+    Check(measure.DiskSizeBytes == 0, "new game starts unmeasured");
+
+    var progressReports = new List<StorageScanProgress>();
+    var scanning = await StorageRadarService.MeasureAllAsync(
+        repo3,
+        forceRescan: true,
+        new Progress<StorageScanProgress>(item =>
+        {
+            lock (progressReports)
+                progressReports.Add(item);
+        }));
+    var measuredAgain = repo3.Get(measure.Id)!;
+    Check(measuredAgain.DiskSizeBytes == 2560 && measuredAgain.DiskSizeUpdatedAt is not null, "measure caches directory bytes");
+    Check(scanning.TotalGameBytes >= 2560 && scanning.MeasuredGames >= 1, "report totals measured games");
+    Check(scanning.LargestGames.Count > 0 && scanning.LargestGames[0].Bytes >= 2560, "largest games sorted by bytes");
+    Check(scanning.Drives.All(drive => drive.Root.Length > 0), "drive entries carry a root");
+
+    // Dusty large logic
+    var dustyDir = Path.Combine(phase3Root, "DustyGame");
+    Directory.CreateDirectory(dustyDir);
+    WriteExe(Path.Combine(dustyDir, "DustyGame.exe"), 512);
+    var freshDir = Path.Combine(phase3Root, "FreshGame");
+    Directory.CreateDirectory(freshDir);
+    WriteExe(Path.Combine(freshDir, "FreshGame.exe"), 512);
+    repo3.AddOrUpgrade(new DetectedGame
+    {
+        Title = "Dusty Game",
+        Platform = GamePlatform.Standalone,
+        InstallPath = dustyDir,
+        ExecutablePath = Path.Combine(dustyDir, "DustyGame.exe"),
+        Confidence = DetectionConfidence.High,
+    });
+    repo3.AddOrUpgrade(new DetectedGame
+    {
+        Title = "Fresh Game",
+        Platform = GamePlatform.Standalone,
+        InstallPath = freshDir,
+        ExecutablePath = Path.Combine(freshDir, "FreshGame.exe"),
+        Confidence = DetectionConfidence.High,
+    });
+    var dusty = repo3.ListGames().Single(game => game.Title == "Dusty Game");
+    var fresh = repo3.ListGames().Single(game => game.Title == "Fresh Game");
+    repo3.UpdateDiskSize(dusty.Id, 20L * 1024 * 1024 * 1024, DateTimeOffset.Now);
+    repo3.UpdateDiskSize(fresh.Id, 20L * 1024 * 1024 * 1024, DateTimeOffset.Now);
+    repo3.MarkLaunched(fresh.Id);
+
+    var recentReport = StorageRadarService.BuildReport(repo3, DateTimeOffset.Now);
+    var laterReport = StorageRadarService.BuildReport(repo3, DateTimeOffset.Now.AddDays(StorageRadarService.DustyDays + 5));
+    Check(recentReport.DustyLargeGames.Any(entry => entry.Game.Id == dusty.Id), "never-played large game is dusty");
+    Check(recentReport.DustyLargeGames.All(entry => entry.Game.Id != fresh.Id), "recently played large game is not dusty");
+    Check(laterReport.DustyLargeGames.Any(entry => entry.Game.Id == fresh.Id), "large game goes dusty after the threshold");
+    Check(recentReport.DustyLargeGames.All(entry => entry.IsDustyLarge && entry.Bytes >= StorageRadarService.DustyThresholdBytes), "dusty entries respect threshold");
+    Check(recentReport.TotalGameBytes == 20L * 1024 * 1024 * 1024 * 2 + 2560 + 4096, "report total game bytes");
+    Check(recentReport.UnmeasuredGames == 0 && recentReport.MeasuredGames == 4, "report counts measured games");
+    var driveWithGames = recentReport.Drives.FirstOrDefault(drive => drive.GameCount > 0);
+    Check(driveWithGames is not null && driveWithGames.GamesBytes > 0, "drive aggregates game bytes");
+    repo3.UpdateHidden(dusty.Id, true);
+    var hiddenReport = StorageRadarService.BuildReport(repo3, DateTimeOffset.Now);
+    Check(hiddenReport.DustyLargeGames.All(entry => entry.Game.Id != dusty.Id), "hidden games leave the report");
+    repo3.UpdateHidden(dusty.Id, false);
+
+    // MergeGames across platforms
+    var steamMergeDir = Path.Combine(phase3Root, "SkyQuestSteam");
+    Directory.CreateDirectory(steamMergeDir);
+    WriteExe(Path.Combine(steamMergeDir, "SkyQuest.exe"), 512);
+    var epicMergeDir = Path.Combine(phase3Root, "SkyQuestEpic");
+    Directory.CreateDirectory(epicMergeDir);
+    WriteExe(Path.Combine(epicMergeDir, "SkyQuestEpic.exe"), 512);
+    repo3.AddOrUpgrade(new DetectedGame
+    {
+        Title = "Sky Quest",
+        Platform = GamePlatform.Steam,
+        InstallPath = steamMergeDir,
+        PlatformAppId = "4400",
+        ExecutablePath = Path.Combine(steamMergeDir, "SkyQuest.exe"),
+        Confidence = DetectionConfidence.High,
+    });
+    repo3.AddOrUpgrade(new DetectedGame
+    {
+        Title = "Sky Quest",
+        Platform = GamePlatform.Epic,
+        InstallPath = epicMergeDir,
+        PlatformAppId = "epic-skyquest",
+        ExecutablePath = Path.Combine(epicMergeDir, "SkyQuestEpic.exe"),
+        Confidence = DetectionConfidence.High,
+    });
+    var mergeSteam = repo3.ListGames().Single(game => game.Platform == GamePlatform.Steam && game.Title == "Sky Quest");
+    var mergeEpic = repo3.ListGames().Single(game => game.Platform == GamePlatform.Epic && game.Title == "Sky Quest");
+    repo3.RecordSession(mergeSteam.Id, DateTimeOffset.Now.AddDays(-3), 100);
+    repo3.RecordSession(mergeEpic.Id, DateTimeOffset.Now.AddDays(-2), 200);
+    repo3.UpdateTags(mergeSteam.Id, ["魂系", "联机"]);
+    repo3.UpdateTags(mergeEpic.Id, ["联机", "Epic独占"]);
+    repo3.UpdateMetadata(mergeEpic.Id, Genre.Action, "epic-cover.png", null);
+    var epicProfiles = repo3.Get(mergeEpic.Id)!.Profiles;
+    var mergeSteamProfiles = repo3.Get(mergeSteam.Id)!.Profiles;
+    Check(epicProfiles.Count > 0 && epicProfiles.Count(profile => profile.IsDefault) == 1, "epic game starts with one default profile");
+
+    Check(repo3.MergeGames(mergeSteam.Id, mergeEpic.Id), "merge succeeds");
+    var mergedGame = repo3.Get(mergeSteam.Id)!;
+    Check(repo3.Get(mergeEpic.Id) is null, "duplicate row is deleted");
+    Check(mergedGame.PlayTimeSeconds == 300, "merged play time is summed");
+    Check(mergedGame.Tags.OrderBy(tag => tag).SequenceEqual(new[] { "Epic独占", "联机", "魂系" }.OrderBy(tag => tag)), "merged tags are unioned");
+    Check(mergedGame.CoverPath == "epic-cover.png", "merge fills missing artwork");
+    Check(repo3.ListSessions().Count(session => session.GameId == mergeSteam.Id) == 2, "sessions migrate to the primary");
+    Check(mergedGame.Profiles.Count == mergeSteamProfiles.Count + epicProfiles.Count, "duplicate profiles migrate");
+    Check(mergedGame.Profiles.Count(profile => profile.IsDefault) == 1, "merged game keeps a single default profile");
+    Check(mergedGame.Profiles.Count(profile => profile.Name.Contains("(Epic)")) >= 1, "migrated profile is renamed on collision");
+
+    // LibraryHealthService.Analyze
+    var goneDir = Path.Combine(phase3Root, "GoneGame");
+    Directory.CreateDirectory(goneDir);
+    WriteExe(Path.Combine(goneDir, "GoneGame.exe"), 512);
+    repo3.AddOrUpgrade(new DetectedGame
+    {
+        Title = "Gone Game",
+        Platform = GamePlatform.Standalone,
+        InstallPath = goneDir,
+        ExecutablePath = Path.Combine(goneDir, "GoneGame.exe"),
+        Confidence = DetectionConfidence.High,
+    });
+    var gone = repo3.ListGames().Single(game => game.Title == "Gone Game");
+    Directory.Delete(goneDir, recursive: true);
+
+    var dupEpicDir = Path.Combine(phase3Root, "TwinEpic");
+    Directory.CreateDirectory(dupEpicDir);
+    WriteExe(Path.Combine(dupEpicDir, "TwinEpic.exe"), 512);
+    var dupSteamDir = Path.Combine(phase3Root, "TwinSteam");
+    Directory.CreateDirectory(dupSteamDir);
+    WriteExe(Path.Combine(dupSteamDir, "TwinSteam.exe"), 512);
+    repo3.AddOrUpgrade(new DetectedGame
+    {
+        Title = "Twin Peaks",
+        Platform = GamePlatform.Steam,
+        InstallPath = dupSteamDir,
+        PlatformAppId = "7770",
+        ExecutablePath = Path.Combine(dupSteamDir, "TwinSteam.exe"),
+        Confidence = DetectionConfidence.High,
+    });
+    repo3.AddOrUpgrade(new DetectedGame
+    {
+        Title = "TwinPeaks",
+        Platform = GamePlatform.Epic,
+        InstallPath = dupEpicDir,
+        PlatformAppId = "epic-twin",
+        ExecutablePath = Path.Combine(dupEpicDir, "TwinEpic.exe"),
+        Confidence = DetectionConfidence.High,
+    });
+    var twinSteam = repo3.ListGames().Single(game => game.Platform == GamePlatform.Steam && game.Title == "Twin Peaks");
+    var twinEpic = repo3.ListGames().Single(game => game.Platform == GamePlatform.Epic && game.Title == "TwinPeaks");
+    repo3.RecordSession(twinEpic.Id, DateTimeOffset.Now.AddDays(-5), 900);
+
+    var health = LibraryHealthService.Analyze(repo3);
+    Check(health.TotalGames == repo3.ListGames().Count(game => !game.IsHidden), "health counts visible games");
+    Check(health.MissingGames.Any(game => game.Id == gone.Id) && health.MissingGames.All(game => game.Id != solo.Id), "health finds missing installs");
+    var twinGroup = health.DuplicateGroups.SingleOrDefault(group => group.Key == "twinpeaks");
+    Check(twinGroup is not null && twinGroup.Duplicates.Count == 1, "health finds duplicate group");
+    Check(twinGroup?.RecommendedPrimary.Id == twinEpic.Id, "health prefers the most played duplicate");
+    Check(twinGroup?.Duplicates[0].Id == twinSteam.Id, "health keeps the rest as duplicates");
+    Check(health.MissingArtworkGames.All(game => string.IsNullOrWhiteSpace(game.CoverPath)), "health lists games without artwork");
+
+    // FindNewPlatformGames skips hidden games
+    repo3.UpdateHidden(twinSteam.Id, true);
+    var reScan = new ScanBatch
+    {
+        Games =
+        [
+            new DetectedGame
+            {
+                Title = "Twin Peaks",
+                Platform = GamePlatform.Steam,
+                InstallPath = dupSteamDir,
+                PlatformAppId = "7770",
+                Confidence = DetectionConfidence.High,
+            },
+            new DetectedGame
+            {
+                Title = "Fresh Find",
+                Platform = GamePlatform.Steam,
+                InstallPath = Path.Combine(phase3Root, "FreshFind"),
+                PlatformAppId = "9090",
+                Confidence = DetectionConfidence.High,
+            },
+        ],
+        Errors = [],
+    };
+    var discovered = LibraryHealthService.FindNewPlatformGames(repo3, reScan);
+    Check(discovered.Count == 1 && discovered[0].Title == "Fresh Find", "hidden games are not re-suggested");
+    repo3.UpdateHidden(twinSteam.Id, false);
+
+    // ScreenshotDiscoveryService
+    var steamRoot = Path.Combine(phase3Root, "steam-root");
+    var shotDir = Path.Combine(steamRoot, "userdata", "12345", "760", "remote", "730", "screenshots");
+    Directory.CreateDirectory(shotDir);
+    Directory.CreateDirectory(Path.Combine(shotDir, "thumbnails"));
+    var steamShot = Path.Combine(shotDir, "shot1.jpg");
+    WriteExe(steamShot, 300);
+    var steamThumb = Path.Combine(shotDir, "thumbnails", "shot1.jpg");
+    WriteExe(steamThumb, 30);
+    File.SetLastWriteTime(steamShot, new DateTime(2026, 5, 1, 10, 0, 0));
+
+    var customDir = Path.Combine(phase3Root, "custom-shots");
+    Directory.CreateDirectory(Path.Combine(customDir, "sub"));
+    Directory.CreateDirectory(Path.Combine(customDir, "thumbnails"));
+    var customShot = Path.Combine(customDir, "custom1.png");
+    WriteExe(customShot, 400);
+    File.SetLastWriteTime(customShot, new DateTime(2026, 6, 1, 10, 0, 0));
+    WriteExe(Path.Combine(customDir, "sub", "custom2.webp"), 500);
+    WriteExe(Path.Combine(customDir, "thumbnails", "custom1.png"), 40);
+    WriteExe(Path.Combine(customDir, "notes.txt"), 10);
+
+    var capturesDir = Path.Combine(phase3Root, "captures");
+    Directory.CreateDirectory(capturesDir);
+    var captureShot = Path.Combine(capturesDir, "SkyQuest 2026-07-01 12-00-00.png");
+    WriteExe(captureShot, 600);
+    File.SetLastWriteTime(captureShot, new DateTime(2026, 7, 1, 12, 0, 0));
+    WriteExe(Path.Combine(capturesDir, "OtherGame 2026-07-02.png"), 700);
+
+    var shotGame = new GameRecord
+    {
+        Id = Guid.NewGuid(),
+        Title = "SkyQuest",
+        Platform = GamePlatform.Steam,
+        PlatformAppId = "730",
+        InstallPath = Path.Combine(phase3Root, "SkyQuest"),
+        ScreenshotsPath = customDir,
+    };
+    var shots = ScreenshotDiscoveryService.Discover(shotGame, steamRoot, capturesDir);
+    Check(shots.Any(item => item.FilePath.Equals(steamShot, StringComparison.OrdinalIgnoreCase) && item.Source == "Steam"), "steam screenshots found");
+    Check(shots.All(item => !item.FilePath.Contains("thumbnails", StringComparison.OrdinalIgnoreCase)), "thumbnail folders are ignored");
+    Check(shots.Any(item => item.FilePath.Equals(customShot, StringComparison.OrdinalIgnoreCase) && item.Source == "自定义"), "custom screenshots found");
+    Check(shots.Count(item => item.Source == "自定义") == 2, "custom scan reads one level deep");
+    Check(shots.Any(item => item.FilePath.Equals(captureShot, StringComparison.OrdinalIgnoreCase) && item.Source == "系统捕获"), "captures matched by title");
+    Check(shots.All(item => !item.FilePath.EndsWith("OtherGame 2026-07-02.png", StringComparison.OrdinalIgnoreCase)), "unrelated captures are skipped");
+    Check(shots.Select(item => item.TakenAt).SequenceEqual(shots.Select(item => item.TakenAt).OrderByDescending(item => item)), "screenshots sorted newest first");
+    Check(shots.Count == 4, "screenshots deduplicated and counted");
+    Check(ScreenshotDiscoveryService.Discover(shotGame, steamRoot, capturesDir, maxCount: 2).Count == 2, "screenshot max count respected");
+}
+finally
+{
+    try
+    {
+        Directory.Delete(phase3Root, recursive: true);
     }
     catch (IOException)
     {

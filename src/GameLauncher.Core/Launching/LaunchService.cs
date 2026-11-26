@@ -82,10 +82,97 @@ public sealed class LaunchService
             return;
         _library.MarkLaunched(game.Id);
 
+        if (!string.IsNullOrWhiteSpace(profile.PreLaunchCommand))
+            RunHookCommand(profile.PreLaunchCommand, game.WorkingDirectory ?? game.InstallPath);
+
         if (profile.Kind == LaunchKind.Platform)
             LaunchPlatform(game, profile);
         else
             LaunchExecutable(game, profile);
+    }
+
+    internal static void RunHookCommand(string commandLine, string? workingDirectory)
+    {
+        try
+        {
+            var trimmed = commandLine.Trim();
+            if (trimmed.Length == 0)
+                return;
+
+            var work = string.IsNullOrWhiteSpace(workingDirectory) || !Directory.Exists(workingDirectory)
+                ? ""
+                : workingDirectory;
+
+            if (File.Exists(trimmed))
+            {
+                StartShell(trimmed, "", work);
+                return;
+            }
+
+            if (trimmed.StartsWith('"'))
+            {
+                var close = trimmed.IndexOf('"', 1);
+                if (close > 1)
+                {
+                    var fileName = trimmed[1..close].Trim();
+                    var rest = trimmed[(close + 1)..].Trim();
+                    StartShell(fileName, rest, work);
+                    return;
+                }
+            }
+            else
+            {
+                var firstSpace = trimmed.IndexOf(' ');
+                if (firstSpace > 0)
+                {
+                    var first = trimmed[..firstSpace].Trim();
+                    var rest = trimmed[(firstSpace + 1)..].Trim();
+                    if (LooksLikeExecutable(first))
+                    {
+                        StartShell(first, rest, work);
+                        return;
+                    }
+                }
+                else if (LooksLikeExecutable(trimmed))
+                {
+                    StartShell(trimmed, "", work);
+                    return;
+                }
+            }
+
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "cmd.exe",
+                Arguments = "/c " + commandLine,
+                WorkingDirectory = work,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            })?.Dispose();
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or ArgumentException or NotSupportedException or UnauthorizedAccessException)
+        {
+        }
+    }
+
+    private static bool LooksLikeExecutable(string token)
+    {
+        if (File.Exists(token))
+            return true;
+        return token.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+            || token.EndsWith(".bat", StringComparison.OrdinalIgnoreCase)
+            || token.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase)
+            || token.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static void StartShell(string fileName, string arguments, string workingDirectory)
+    {
+        Process.Start(new ProcessStartInfo
+        {
+            FileName = fileName,
+            Arguments = arguments,
+            WorkingDirectory = workingDirectory,
+            UseShellExecute = true,
+        })?.Dispose();
     }
 
     private void LaunchPlatform(GameRecord game, LaunchProfileRecord profile)
@@ -99,21 +186,21 @@ public sealed class LaunchService
                     throw new InvalidOperationException("这条游戏没有 Steam AppId，不能通过 Steam 启动。");
                 var beforeSteam = SnapshotProcessIds();
                 Start(steam, PlatformLaunch.SteamArguments(game.PlatformAppId, profile.Arguments), Path.GetDirectoryName(steam))?.Dispose();
-                BeginSession(game, beforeSteam, PlatformWait);
+                BeginSession(game, beforeSteam, PlatformWait, postExitCommand: profile.PostExitCommand);
                 return;
             case GamePlatform.Epic:
                 var epic = PlatformLaunch.EpicUri(game.PlatformAppId)
                     ?? throw new InvalidOperationException("缺少 Epic 应用标识。可以改成直接运行。");
                 var beforeEpic = SnapshotProcessIds();
                 StartShell(epic);
-                BeginSession(game, beforeEpic, PlatformWait);
+                BeginSession(game, beforeEpic, PlatformWait, postExitCommand: profile.PostExitCommand);
                 return;
             case GamePlatform.Gog:
                 if (string.IsNullOrWhiteSpace(game.PlatformAppId))
                     throw new InvalidOperationException("缺少 GOG 游戏 Id。可以改成直接运行。");
                 var beforeGog = SnapshotProcessIds();
                 StartShell(PlatformLaunch.GogUri(game.PlatformAppId));
-                BeginSession(game, beforeGog, PlatformWait);
+                BeginSession(game, beforeGog, PlatformWait, postExitCommand: profile.PostExitCommand);
                 return;
             default:
                 LaunchExecutable(game, profile);
@@ -132,10 +219,10 @@ public sealed class LaunchService
             ?? game.InstallPath;
         var before = SnapshotProcessIds();
         var process = Start(exe, profile.Arguments ?? "", work);
-        BeginSession(game, before, ChildWait, process);
+        BeginSession(game, before, ChildWait, process, profile.PostExitCommand);
     }
 
-    private void BeginSession(GameRecord game, HashSet<int> before, TimeSpan wait, Process? started = null)
+    private void BeginSession(GameRecord game, HashSet<int> before, TimeSpan wait, Process? started = null, string? postExitCommand = null)
     {
         var cancel = new CancellationTokenSource();
         lock (_runGate)
@@ -145,7 +232,7 @@ public sealed class LaunchService
         }
 
         SetState(game.Id, LaunchState.Starting);
-        _ = TrackAsync(game, started, before, wait, cancel);
+        _ = TrackAsync(game, started, before, wait, cancel, postExitCommand);
     }
 
     private Process? Start(string fileName, string arguments, string? workingDirectory)
@@ -183,7 +270,7 @@ public sealed class LaunchService
         });
     }
 
-    private async Task TrackAsync(GameRecord game, Process? started, HashSet<int> before, TimeSpan wait, CancellationTokenSource cancel)
+    private async Task TrackAsync(GameRecord game, Process? started, HashSet<int> before, TimeSpan wait, CancellationTokenSource cancel, string? postExitCommand = null)
     {
         var result = SessionResult.NotDetected;
         long seconds = 0;
@@ -249,6 +336,9 @@ public sealed class LaunchService
             lock (_runGate)
                 _waits.Remove(game.Id);
             cancel.Dispose();
+            if (result is SessionResult.Recorded or SessionResult.TooShort or SessionResult.TooLong
+                && !string.IsNullOrWhiteSpace(postExitCommand))
+                RunHookCommand(postExitCommand, game.WorkingDirectory ?? game.InstallPath);
             Finish(game.Id, result, seconds);
         }
     }

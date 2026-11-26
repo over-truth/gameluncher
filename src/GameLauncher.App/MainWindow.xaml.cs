@@ -2,6 +2,7 @@ using GameLauncher.Core.Launching;
 using GameLauncher.Core.Models;
 using GameLauncher.Core.Scanning;
 using GameLauncher.Core.Search;
+using GameLauncher.Core.Storage;
 using Microsoft.UI;
 using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
@@ -9,6 +10,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics;
@@ -25,10 +27,14 @@ public sealed partial class MainWindow : Window
     private sealed record PaletteEntry(string Title, string Subtitle, string Glyph, GameRecord? Game, Action Run, Action? SecondaryRun = null);
 
     private readonly TrayIcon _tray;
+    private readonly GamepadController _gamepad;
     private readonly List<PaletteEntry> _paletteEntries = [];
+    private List<DetectedGame> _silentNewGames = [];
     private bool _quitting;
     private bool _trayHinted;
+    private bool _isFullscreen;
     private Guid? _putAwayFor;
+    private Guid? _splashGameId;
     private Guid? _postSessionGameId;
 
     public MainWindow()
@@ -38,10 +44,6 @@ public sealed partial class MainWindow : Window
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(DragRegion);
         StyleCaption();
-        RootFrame.Navigated += (_, args) => Highlight(args.SourcePageType);
-        RootHost.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(OnRootKey), true);
-        RootFrame.Navigate(typeof(Views.LibraryPage));
-
         _tray = new TrayIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"), "游戏启动器");
         _tray.Invoked += () => DispatcherQueue.TryEnqueue(Summon);
         _tray.HotkeyInvoked += () => DispatcherQueue.TryEnqueue(() =>
@@ -50,8 +52,40 @@ public sealed partial class MainWindow : Window
             OpenPalette();
         });
         _tray.Menu = TrayMenu;
+
+        _gamepad = new GamepadController(DispatcherQueue);
+        _gamepad.ConnectionChanged += _ => UpdateGamepadHud();
+        _gamepad.ActionPressed += OnGamepadAction;
+
+        RootFrame.Navigated += (_, args) =>
+        {
+            Highlight(args.SourcePageType);
+            if (_isFullscreen && RootFrame.Content is Views.LibraryPage page)
+                page.SetBigPictureMode(true);
+            UpdateGamepadHud();
+        };
+        RootHost.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(OnRootKey), true);
+        RootFrame.Navigate(typeof(Views.LibraryPage));
+
         AppWindow.Closing += OnClosing;
         App.Launcher.ActivityChanged += OnLaunchActivity;
+        App.Music.StateChanged += () => DispatcherQueue.TryEnqueue(UpdateMusicButton);
+        Activated += (_, args) =>
+        {
+            if (args.WindowActivationState == WindowActivationState.Deactivated)
+            {
+                _gamepad.Enabled = false;
+            }
+            else
+            {
+                _gamepad.Enabled = true;
+                App.Music.Resume();
+            }
+        };
+
+        UpdateMusicButton();
+        UpdateGamepadHud();
+        StartBackgroundSilentScan();
     }
 
     public void Summon()
@@ -61,6 +95,8 @@ public sealed partial class MainWindow : Window
             presenter.Restore();
         Activate();
         TrayIcon.BringToFront(WindowNative.GetWindowHandle(this));
+        _gamepad.Enabled = true;
+        App.Music.Resume();
     }
 
     public void RevealGame(Guid id, string? problem = null) => ShowGame(id, problem);
@@ -77,6 +113,8 @@ public sealed partial class MainWindow : Window
         if (_quitting)
             return;
         args.Cancel = true;
+        App.Music.Suspend();
+        _gamepad.Enabled = false;
         sender.Hide();
         if (_trayHinted)
             return;
@@ -88,9 +126,312 @@ public sealed partial class MainWindow : Window
     {
         _quitting = true;
         App.Launcher.ActivityChanged -= OnLaunchActivity;
+        _gamepad.Dispose();
+        App.Music.Dispose();
         _tray.Dispose();
         Application.Current.Exit();
     }
+
+    // ---- Background Silent Platform Scan ----
+
+    private void StartBackgroundSilentScan()
+    {
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(2500).ConfigureAwait(false);
+            try
+            {
+                var batch = await App.Scanner.ScanPlatformsAsync().ConfigureAwait(false);
+                var fresh = LibraryHealthService.FindNewPlatformGames(App.Library, batch).ToList();
+                if (fresh.Count == 0)
+                    return;
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    _silentNewGames = fresh;
+                    ScanBadgeText.Text = fresh.Count > 9 ? "9+" : fresh.Count.ToString();
+                    ScanBadgeBorder.Visibility = Visibility.Visible;
+                    NewGamesText.Text = $"发现 {fresh.Count} 款新安装的平台游戏";
+                    NewGamesBanner.Visibility = Visibility.Visible;
+                });
+            }
+            catch
+            {
+            }
+        });
+    }
+
+    private void OnImportSilentFound(object sender, RoutedEventArgs e)
+    {
+        foreach (var game in _silentNewGames)
+            App.Library.AddOrUpgrade(game);
+        _silentNewGames.Clear();
+        NewGamesBanner.Visibility = Visibility.Collapsed;
+        ScanBadgeBorder.Visibility = Visibility.Collapsed;
+        if (RootFrame.Content is Views.LibraryPage page)
+            page.ReloadExternal();
+    }
+
+    private void OnDismissSilentFound(object sender, RoutedEventArgs e)
+    {
+        NewGamesBanner.Visibility = Visibility.Collapsed;
+    }
+
+    // ---- Ambient Music Controls ----
+
+    private void UpdateMusicButton()
+    {
+        var muted = App.Music.IsMuted;
+        MusicIcon.Glyph = muted ? "\uE74F" : "\uE767";
+        MusicIcon.Foreground = muted
+            ? (Brush)Application.Current.Resources["MuteBrush"]
+            : (Brush)Application.Current.Resources["GoldBrush"];
+        MusicLabel.Text = muted ? "已静音" : "音乐";
+    }
+
+    private void OnToggleMusicMute(object sender, RoutedEventArgs e)
+    {
+        App.Music.SetMuted(!App.Music.IsMuted);
+    }
+
+    private void OnMusicRightTapped(object sender, RightTappedRoutedEventArgs e)
+    {
+        var slider = new Slider
+        {
+            Header = $"氛围音乐音量 ({(int)Math.Round(App.Music.MasterVolume * 100)}%)",
+            Minimum = 0,
+            Maximum = 100,
+            Value = Math.Round(App.Music.MasterVolume * 100),
+            Width = 200,
+        };
+        slider.ValueChanged += (_, args) =>
+        {
+            slider.Header = $"氛围音乐音量 ({(int)Math.Round(args.NewValue)}%)";
+            App.Music.SetVolume(args.NewValue / 100.0);
+        };
+        var flyout = new Flyout { Content = slider };
+        flyout.ShowAt(MusicButton);
+        e.Handled = true;
+    }
+
+    // ---- Fullscreen Big-Picture Mode (F11 / View) ----
+
+    private void OnToggleFullscreenClick(object sender, RoutedEventArgs e) => ToggleFullscreen();
+
+    public void ToggleFullscreen()
+    {
+        _isFullscreen = !_isFullscreen;
+        if (_isFullscreen)
+        {
+            AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
+            TitleBarRow.Height = new GridLength(0);
+            NavRailColumn.Width = new GridLength(0);
+            NavRailBorder.Visibility = Visibility.Collapsed;
+            if (RootFrame.Content is not Views.LibraryPage)
+                RootFrame.Navigate(typeof(Views.LibraryPage));
+            (RootFrame.Content as Views.LibraryPage)?.SetBigPictureMode(true);
+        }
+        else
+        {
+            AppWindow.SetPresenter(AppWindowPresenterKind.Overlapped);
+            if (AppWindow.Presenter is OverlappedPresenter presenter)
+            {
+                presenter.PreferredMinimumWidth = 1024;
+                presenter.PreferredMinimumHeight = 680;
+            }
+
+            TitleBarRow.Height = new GridLength(40);
+            NavRailColumn.Width = new GridLength(96);
+            NavRailBorder.Visibility = Visibility.Visible;
+            (RootFrame.Content as Views.LibraryPage)?.SetBigPictureMode(false);
+        }
+
+        UpdateGamepadHud();
+    }
+
+    // ---- Gamepad Routing & HUD ----
+
+    private void UpdateGamepadHud()
+    {
+        var show = (_gamepad?.IsConnected ?? false) || _isFullscreen;
+        GamepadHudBar.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        ExitFullscreenHudButton.Visibility = _isFullscreen ? Visibility.Visible : Visibility.Collapsed;
+        if (!show)
+            return;
+
+        if (LaunchSplashOverlay.Visibility == Visibility.Visible)
+        {
+            GamepadHudText.Text = "[B] 取消等待";
+            return;
+        }
+
+        if (PaletteOverlay.Visibility == Visibility.Visible)
+        {
+            GamepadHudText.Text = "[↑/↓] 选择   [A] 立即启动   [B] 关闭";
+            return;
+        }
+
+        if (RootFrame.Content is Views.LibraryPage page)
+            GamepadHudText.Text = page.CurrentGamepadHint;
+        else
+            GamepadHudText.Text = "[Menu] 快启   [View] 全屏   [B] 返回游戏库";
+    }
+
+    private void OnGamepadAction(GamepadAction action)
+    {
+        if (LaunchSplashOverlay.Visibility == Visibility.Visible)
+        {
+            if (action == GamepadAction.Back)
+                CancelSplashWait();
+            UpdateGamepadHud();
+            return;
+        }
+
+        if (PaletteOverlay.Visibility == Visibility.Visible)
+        {
+            switch (action)
+            {
+                case GamepadAction.Up when PaletteList.Items.Count > 0:
+                    PaletteList.SelectedIndex = Math.Max(0, PaletteList.SelectedIndex - 1);
+                    PaletteList.ScrollIntoView(PaletteList.SelectedItem);
+                    break;
+                case GamepadAction.Down when PaletteList.Items.Count > 0:
+                    PaletteList.SelectedIndex = Math.Min(PaletteList.Items.Count - 1, Math.Max(0, PaletteList.SelectedIndex + 1));
+                    PaletteList.ScrollIntoView(PaletteList.SelectedItem);
+                    break;
+                case GamepadAction.Confirm when PaletteList.SelectedIndex >= 0 && PaletteList.SelectedIndex < _paletteEntries.Count:
+                    var entry = _paletteEntries[PaletteList.SelectedIndex];
+                    ClosePalette();
+                    entry.Run();
+                    break;
+                case GamepadAction.Back:
+                case GamepadAction.CommandPalette:
+                    ClosePalette();
+                    break;
+            }
+
+            UpdateGamepadHud();
+            return;
+        }
+
+        if (action == GamepadAction.CommandPalette)
+        {
+            OpenPalette();
+            UpdateGamepadHud();
+            return;
+        }
+
+        if (action == GamepadAction.ToggleFullscreen)
+        {
+            ToggleFullscreen();
+            return;
+        }
+
+        if (RootFrame.Content is Views.LibraryPage libraryPage)
+        {
+            libraryPage.HandleGamepad(action);
+        }
+        else if (action == GamepadAction.Back)
+        {
+            Go(typeof(Views.LibraryPage));
+        }
+
+        UpdateGamepadHud();
+    }
+
+    // ---- Console-Grade Launch Splash Screen ----
+
+    private void ShowLaunchSplash(Guid gameId)
+    {
+        var game = App.Library.Get(gameId);
+        if (game is null)
+            return;
+
+        _splashGameId = gameId;
+        var heroPath = game.HeroPath ?? game.CoverPath;
+        SplashHeroImage.Source = !string.IsNullOrWhiteSpace(heroPath) && File.Exists(heroPath)
+            ? new BitmapImage { DecodePixelWidth = 1600, UriSource = new Uri(Path.GetFullPath(heroPath)) }
+            : null;
+
+        if (!string.IsNullOrWhiteSpace(game.LogoPath) && File.Exists(game.LogoPath))
+        {
+            SplashLogoImage.Source = new BitmapImage { DecodePixelWidth = 640, UriSource = new Uri(Path.GetFullPath(game.LogoPath)) };
+            SplashLogoImage.Visibility = Visibility.Visible;
+            SplashTitleText.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            SplashLogoImage.Source = null;
+            SplashLogoImage.Visibility = Visibility.Collapsed;
+            SplashTitleText.Text = game.Title;
+            SplashTitleText.Visibility = Visibility.Visible;
+        }
+
+        SplashSubtitleText.Text = $"正在启动「{game.Title}」，检测到游戏窗口后自动开始计时…";
+        LaunchSplashOverlay.Visibility = Visibility.Visible;
+
+        _ = Task.Run(async () =>
+        {
+            var accent = await AccentColorExtractor.ExtractAsync(heroPath);
+            DispatcherQueue.TryEnqueue(() => SplashAmbientStop.Color = accent);
+        });
+
+        AnimateOpacity(LaunchSplashOverlay, 0, 1, 240);
+        UpdateGamepadHud();
+    }
+
+    private void HideLaunchSplash()
+    {
+        _splashGameId = null;
+        if (LaunchSplashOverlay.Visibility != Visibility.Visible)
+            return;
+        var anim = new DoubleAnimation
+        {
+            To = 0,
+            Duration = new Duration(TimeSpan.FromMilliseconds(220)),
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+        };
+        Storyboard.SetTarget(anim, LaunchSplashOverlay);
+        Storyboard.SetTargetProperty(anim, "Opacity");
+        var board = new Storyboard();
+        board.Children.Add(anim);
+        board.Completed += (_, _) =>
+        {
+            if (_splashGameId is null)
+            {
+                LaunchSplashOverlay.Visibility = Visibility.Collapsed;
+                UpdateGamepadHud();
+            }
+        };
+        board.Begin();
+    }
+
+    private void OnCancelSplashWait(object sender, RoutedEventArgs e) => CancelSplashWait();
+
+    private void CancelSplashWait()
+    {
+        if (_splashGameId is Guid id)
+            App.Launcher.StopWaiting(id);
+        HideLaunchSplash();
+    }
+
+    private static void AnimateOpacity(UIElement target, double from, double to, int ms)
+    {
+        target.Opacity = from;
+        var anim = new DoubleAnimation
+        {
+            From = from,
+            To = to,
+            Duration = new Duration(TimeSpan.FromMilliseconds(ms)),
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+        };
+        Storyboard.SetTarget(anim, target);
+        Storyboard.SetTargetProperty(anim, "Opacity");
+        var board = new Storyboard();
+        board.Children.Add(anim);
+        board.Begin();
+    }
+
+    // ---- Tray & Launch Activity ----
 
     private IReadOnlyList<TrayItem> TrayMenu()
     {
@@ -151,13 +492,24 @@ public sealed partial class MainWindow : Window
     {
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (AppWindow.Presenter is not OverlappedPresenter presenter)
+            if (activity.State == LaunchState.Starting)
+            {
+                App.Music.Suspend();
+                if (AppWindow.IsVisible)
+                    ShowLaunchSplash(activity.GameId);
                 return;
+            }
+
             if (activity.State == LaunchState.Running)
             {
-                if (AppWindow.IsVisible && presenter.State != OverlappedPresenterState.Minimized)
+                HideLaunchSplash();
+                _gamepad.Enabled = false;
+                App.Music.Suspend();
+                if (AppWindow.Presenter is OverlappedPresenter runPresenter
+                    && AppWindow.IsVisible
+                    && runPresenter.State != OverlappedPresenterState.Minimized)
                 {
-                    presenter.Minimize();
+                    runPresenter.Minimize();
                     _putAwayFor = activity.GameId;
                 }
 
@@ -167,14 +519,21 @@ public sealed partial class MainWindow : Window
             if (activity.State != LaunchState.Idle)
                 return;
 
+            HideLaunchSplash();
             var wasPutAway = _putAwayFor == activity.GameId;
             if (wasPutAway)
                 _putAwayFor = null;
 
-            if (wasPutAway && AppWindow.IsVisible && presenter.State == OverlappedPresenterState.Minimized)
+            if (wasPutAway && AppWindow.Presenter is OverlappedPresenter idlePresenter
+                && AppWindow.IsVisible && idlePresenter.State == OverlappedPresenterState.Minimized)
             {
                 Summon();
                 ShowGame(activity.GameId);
+            }
+            else if (AppWindow.IsVisible)
+            {
+                _gamepad.Enabled = true;
+                App.Music.Resume();
             }
 
             if (activity.Result is SessionResult.Recorded or SessionResult.TooShort)
@@ -261,9 +620,14 @@ public sealed partial class MainWindow : Window
         PaletteSearchBox.Text = "";
         RebuildPaletteList("");
         PaletteSearchBox.Focus(FocusState.Keyboard);
+        UpdateGamepadHud();
     }
 
-    private void ClosePalette() => PaletteOverlay.Visibility = Visibility.Collapsed;
+    private void ClosePalette()
+    {
+        PaletteOverlay.Visibility = Visibility.Collapsed;
+        UpdateGamepadHud();
+    }
 
     private void OnQuickPaletteClick(object sender, RoutedEventArgs e) => OpenPalette();
 
@@ -341,7 +705,10 @@ public sealed partial class MainWindow : Window
         var commands = new List<(string Keywords, PaletteEntry Entry)>
         {
             ("random chou 抽游 今天玩什么 随机", new PaletteEntry("今天玩什么（随机抽签）", "从游戏库里翻牌挑一款马上开玩", "\uE8B1", null, LaunchRandomFromAnywhere)),
+            ("fullscreen dapin 全屏 大屏 f11 电视", new PaletteEntry(_isFullscreen ? "退出全屏大屏模式 (F11)" : "进入全屏大屏沉浸模式 (F11)", "主机级无边框全屏，适配手柄与沙发体验", "\uE740", null, ToggleFullscreen)),
+            ("storage kongjian tijian 空间 硬盘 磁盘 体检 重复", new PaletteEntry("打开磁盘空间雷达与体检", "查看各盘符占用、大体积吃灰与重复游戏合并", "\uEDA2", null, () => Go(typeof(Views.StoragePage)))),
             ("stats zuji 足迹 统计 热力图", new PaletteEntry("打开游玩足迹与统计", "查看近半年热力图、时长排行与时间轴", "\uE9D2", null, () => Go(typeof(Views.StatsPage)))),
+            ("music bgm mute 音乐 静音 氛围", new PaletteEntry(App.Music.IsMuted ? "取消氛围音乐静音" : "静音展厅氛围音乐", "快速开关展厅背景音乐预览", "\uE767", null, () => App.Music.SetMuted(!App.Music.IsMuted))),
             ("scan saomiao 扫描 导入", new PaletteEntry("扫描新游戏", "扫描各平台安装清单或本地磁盘", "\uE721", null, () => Go(typeof(Views.ScanPage)))),
             ("view grid hall 视图 展厅 网格", new PaletteEntry("切换展厅 / 网格视图", "在沉浸展厅与平铺网格间快速切换", "\uE8A9", null, () =>
             {
@@ -353,7 +720,7 @@ public sealed partial class MainWindow : Window
         var games = App.Library.ListGames().Where(g => !g.IsHidden).ToList();
         if (query.Length == 0)
         {
-            foreach (var g in games.OrderByDescending(g => g.LastPlayedAt ?? DateTimeOffset.MinValue).ThenByDescending(g => g.IsFavorite).Take(7))
+            foreach (var g in games.OrderByDescending(g => g.LastPlayedAt ?? DateTimeOffset.MinValue).ThenByDescending(g => g.IsFavorite).Take(6))
                 _paletteEntries.Add(MakeGamePaletteEntry(g));
             foreach (var (_, cmd) in commands)
                 _paletteEntries.Add(cmd);
@@ -594,6 +961,24 @@ public sealed partial class MainWindow : Window
     {
         var ctrl = (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control) & CoreVirtualKeyStates.Down) == CoreVirtualKeyStates.Down;
 
+        if (e.Key == VirtualKey.F11)
+        {
+            ToggleFullscreen();
+            e.Handled = true;
+            return;
+        }
+
+        if (LaunchSplashOverlay.Visibility == Visibility.Visible)
+        {
+            if (e.Key == VirtualKey.Escape)
+            {
+                CancelSplashWait();
+                e.Handled = true;
+            }
+
+            return;
+        }
+
         if (ctrl && e.Key == VirtualKey.K)
         {
             if (PaletteOverlay.Visibility == Visibility.Visible)
@@ -625,7 +1010,13 @@ public sealed partial class MainWindow : Window
 
     private void ShowStats(object sender, RoutedEventArgs e) => Go(typeof(Views.StatsPage));
 
-    private void ShowScan(object sender, RoutedEventArgs e) => Go(typeof(Views.ScanPage));
+    private void ShowStorage(object sender, RoutedEventArgs e) => Go(typeof(Views.StoragePage));
+
+    private void ShowScan(object sender, RoutedEventArgs e)
+    {
+        ScanBadgeBorder.Visibility = Visibility.Collapsed;
+        Go(typeof(Views.ScanPage));
+    }
 
     private void Go(Type page)
     {
@@ -648,6 +1039,7 @@ public sealed partial class MainWindow : Window
 
         Paint(LibraryButton, page == typeof(Views.LibraryPage));
         Paint(StatsButton, page == typeof(Views.StatsPage));
+        Paint(StorageButton, page == typeof(Views.StoragePage));
         Paint(ScanButton, page == typeof(Views.ScanPage));
     }
 

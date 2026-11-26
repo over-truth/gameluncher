@@ -3,17 +3,61 @@ using Microsoft.Win32;
 
 namespace GameLauncher.Core.Scanning;
 
-internal static class SteamCatalog
+public static class SteamCatalog
 {
     private const string RedistributableAppId = "228980";
 
     public static string? SteamRoot()
     {
-        using var key = Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam");
-        var path = key?.GetValue("SteamPath") as string;
-        if (string.IsNullOrWhiteSpace(path))
+        var registryCandidates = new List<string?>();
+
+        using (var userKey = Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam"))
+            registryCandidates.Add(userKey?.GetValue("SteamPath") as string);
+
+        foreach (var subKey in new[] { @"SOFTWARE\WOW6432Node\Valve\Steam", @"SOFTWARE\Valve\Steam" })
+        {
+            using var localKey = Registry.LocalMachine.OpenSubKey(subKey);
+            registryCandidates.Add(localKey?.GetValue("InstallPath") as string);
+        }
+
+        foreach (var candidate in registryCandidates)
+        {
+            var path = Normalize(candidate);
+            if (path is not null)
+                return path;
+        }
+
+        foreach (var candidate in new[] { @"C:\Program Files (x86)\Steam", @"C:\Program Files\Steam" })
+        {
+            var path = Normalize(candidate);
+            if (path is null)
+                continue;
+            try
+            {
+                if (File.Exists(Path.Combine(path, "steam.exe")))
+                    return path;
+            }
+            catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException)
+            {
+            }
+        }
+
+        return null;
+    }
+
+    private static string? Normalize(string? candidate)
+    {
+        if (string.IsNullOrWhiteSpace(candidate))
             return null;
-        return path.Replace('/', Path.DirectorySeparatorChar);
+        var path = candidate.Replace('/', Path.DirectorySeparatorChar);
+        try
+        {
+            return Directory.Exists(path) ? path : null;
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException)
+        {
+            return null;
+        }
     }
 
     public static string? SteamExe()
@@ -25,7 +69,7 @@ internal static class SteamCatalog
         return File.Exists(exe) ? exe : null;
     }
 
-    public static SourceScan Scan()
+    internal static SourceScan Scan()
     {
         var root = SteamRoot();
         if (root is null || !Directory.Exists(root))
