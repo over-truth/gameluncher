@@ -1,3 +1,4 @@
+using System.Text.Json;
 using GameLauncher.Core.Launching;
 using GameLauncher.Core.Models;
 using GameLauncher.Core.Scanning;
@@ -42,7 +43,14 @@ public sealed class LibraryRepository
                     sort_order INTEGER NOT NULL DEFAULT 0,
                     folder TEXT,
                     summary TEXT,
-                    is_hidden INTEGER NOT NULL DEFAULT 0
+                    is_hidden INTEGER NOT NULL DEFAULT 0,
+                    logo_path TEXT,
+                    play_status INTEGER NOT NULL DEFAULT 0,
+                    progress_note TEXT,
+                    tags TEXT,
+                    save_path TEXT,
+                    auto_backup_saves INTEGER NOT NULL DEFAULT 0,
+                    metadata_locked INTEGER NOT NULL DEFAULT 0
                 );
                 CREATE UNIQUE INDEX IF NOT EXISTS ux_games_install_path ON games(install_path);
                 CREATE TABLE IF NOT EXISTS launch_profiles (
@@ -67,11 +75,30 @@ public sealed class LibraryRepository
                     FOREIGN KEY(game_id) REFERENCES games(id) ON DELETE CASCADE
                 );
                 CREATE INDEX IF NOT EXISTS ix_play_sessions_game ON play_sessions(game_id, started_at);
+                CREATE TABLE IF NOT EXISTS smart_shelves (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    query TEXT,
+                    platform INTEGER,
+                    genre INTEGER,
+                    play_status INTEGER,
+                    tag TEXT,
+                    favorites_only INTEGER NOT NULL DEFAULT 0,
+                    unplayed_only INTEGER NOT NULL DEFAULT 0,
+                    sort_order INTEGER NOT NULL DEFAULT 0
+                );
                 """;
             command.ExecuteNonQuery();
             EnsureColumn(connection, "games", "folder", "TEXT");
             EnsureColumn(connection, "games", "summary", "TEXT");
             EnsureColumn(connection, "games", "is_hidden", "INTEGER NOT NULL DEFAULT 0");
+            EnsureColumn(connection, "games", "logo_path", "TEXT");
+            EnsureColumn(connection, "games", "play_status", "INTEGER NOT NULL DEFAULT 0");
+            EnsureColumn(connection, "games", "progress_note", "TEXT");
+            EnsureColumn(connection, "games", "tags", "TEXT");
+            EnsureColumn(connection, "games", "save_path", "TEXT");
+            EnsureColumn(connection, "games", "auto_backup_saves", "INTEGER NOT NULL DEFAULT 0");
+            EnsureColumn(connection, "games", "metadata_locked", "INTEGER NOT NULL DEFAULT 0");
             MigrateGenres(connection);
         }
     }
@@ -478,6 +505,221 @@ public sealed class LibraryRepository
         }
     }
 
+    public IReadOnlyList<PlaySession> ListSessions(DateTimeOffset? since = null)
+    {
+        lock (_gate)
+        {
+            using var connection = Open();
+            using var command = connection.CreateCommand();
+            if (since is { } cutoff)
+            {
+                command.CommandText = "SELECT game_id, started_at, seconds FROM play_sessions WHERE started_at >= $since ORDER BY started_at DESC";
+                command.Parameters.AddWithValue("$since", SessionTime(cutoff));
+            }
+            else
+            {
+                command.CommandText = "SELECT game_id, started_at, seconds FROM play_sessions ORDER BY started_at DESC";
+            }
+
+            using var reader = command.ExecuteReader();
+            var list = new List<PlaySession>();
+            while (reader.Read())
+            {
+                list.Add(new PlaySession(
+                    Guid.Parse(reader.GetString(0)),
+                    DateTimeOffset.Parse(reader.GetString(1)),
+                    reader.GetInt64(2)));
+            }
+
+            return list;
+        }
+    }
+
+    public void UpdatePlayStatus(Guid id, PlayStatus status)
+    {
+        lock (_gate)
+        {
+            using var connection = Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE games SET play_status = $status WHERE id = $id";
+            command.Parameters.AddWithValue("$status", (int)status);
+            command.Parameters.AddWithValue("$id", id.ToString("D"));
+            command.ExecuteNonQuery();
+        }
+    }
+
+    public void UpdateProgressNote(Guid id, string? note)
+    {
+        lock (_gate)
+        {
+            using var connection = Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE games SET progress_note = $note WHERE id = $id";
+            command.Parameters.AddWithValue("$note", string.IsNullOrWhiteSpace(note) ? DBNull.Value : note.Trim());
+            command.Parameters.AddWithValue("$id", id.ToString("D"));
+            command.ExecuteNonQuery();
+        }
+    }
+
+    public void UpdateTags(Guid id, IReadOnlyList<string> tags)
+    {
+        var cleaned = tags
+            .Select(tag => tag.Trim())
+            .Where(tag => tag.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var serialized = cleaned.Count == 0 ? null : JsonSerializer.Serialize(cleaned);
+        lock (_gate)
+        {
+            using var connection = Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE games SET tags = $tags WHERE id = $id";
+            command.Parameters.AddWithValue("$tags", (object?)serialized ?? DBNull.Value);
+            command.Parameters.AddWithValue("$id", id.ToString("D"));
+            command.ExecuteNonQuery();
+        }
+    }
+
+    public void UpdateSaveConfig(Guid id, string? savePath, bool autoBackup)
+    {
+        lock (_gate)
+        {
+            using var connection = Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE games SET save_path = $path, auto_backup_saves = $auto WHERE id = $id";
+            command.Parameters.AddWithValue("$path", string.IsNullOrWhiteSpace(savePath) ? DBNull.Value : savePath.Trim());
+            command.Parameters.AddWithValue("$auto", autoBackup ? 1 : 0);
+            command.Parameters.AddWithValue("$id", id.ToString("D"));
+            command.ExecuteNonQuery();
+        }
+    }
+
+    public void UpdateMetadataLock(Guid id, bool locked)
+    {
+        lock (_gate)
+        {
+            using var connection = Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE games SET metadata_locked = $locked WHERE id = $id";
+            command.Parameters.AddWithValue("$locked", locked ? 1 : 0);
+            command.Parameters.AddWithValue("$id", id.ToString("D"));
+            command.ExecuteNonQuery();
+        }
+    }
+
+    public void UpdateCustomArtwork(
+        Guid id,
+        string? coverPath = null,
+        string? heroPath = null,
+        string? logoPath = null,
+        bool setCover = false,
+        bool setHero = false,
+        bool setLogo = false)
+    {
+        lock (_gate)
+        {
+            using var connection = Open();
+            using var command = connection.CreateCommand();
+            command.CommandText =
+                """
+                UPDATE games
+                SET cover_path = CASE WHEN $setCover = 1 THEN $cover ELSE cover_path END,
+                    hero_path = CASE WHEN $setHero = 1 THEN $hero ELSE hero_path END,
+                    logo_path = CASE WHEN $setLogo = 1 THEN $logo ELSE logo_path END
+                WHERE id = $id
+                """;
+            command.Parameters.AddWithValue("$setCover", setCover ? 1 : 0);
+            command.Parameters.AddWithValue("$setHero", setHero ? 1 : 0);
+            command.Parameters.AddWithValue("$setLogo", setLogo ? 1 : 0);
+            command.Parameters.AddWithValue("$cover", string.IsNullOrWhiteSpace(coverPath) ? DBNull.Value : coverPath);
+            command.Parameters.AddWithValue("$hero", string.IsNullOrWhiteSpace(heroPath) ? DBNull.Value : heroPath);
+            command.Parameters.AddWithValue("$logo", string.IsNullOrWhiteSpace(logoPath) ? DBNull.Value : logoPath);
+            command.Parameters.AddWithValue("$id", id.ToString("D"));
+            command.ExecuteNonQuery();
+        }
+    }
+
+    public IReadOnlyList<SmartShelfRecord> ListSmartShelves()
+    {
+        lock (_gate)
+        {
+            using var connection = Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT * FROM smart_shelves ORDER BY sort_order, name";
+            using var reader = command.ExecuteReader();
+            var list = new List<SmartShelfRecord>();
+            while (reader.Read())
+            {
+                list.Add(new SmartShelfRecord
+                {
+                    Id = Guid.Parse(reader.GetString(reader.GetOrdinal("id"))),
+                    Name = reader.GetString(reader.GetOrdinal("name")),
+                    Query = OptionalString(reader, "query"),
+                    Platform = OptionalInt(reader, "platform") is int p ? (GamePlatform)p : null,
+                    Genre = OptionalInt(reader, "genre") is int g ? (Genre)g : null,
+                    PlayStatus = OptionalInt(reader, "play_status") is int ps ? (PlayStatus)ps : null,
+                    Tag = OptionalString(reader, "tag"),
+                    FavoritesOnly = reader.GetInt32(reader.GetOrdinal("favorites_only")) != 0,
+                    UnplayedOnly = reader.GetInt32(reader.GetOrdinal("unplayed_only")) != 0,
+                    SortOrder = reader.GetInt32(reader.GetOrdinal("sort_order")),
+                });
+            }
+
+            return list;
+        }
+    }
+
+    public void SaveSmartShelf(SmartShelfRecord shelf)
+    {
+        if (shelf.Id == Guid.Empty)
+            shelf.Id = Guid.NewGuid();
+        lock (_gate)
+        {
+            using var connection = Open();
+            using var command = connection.CreateCommand();
+            command.CommandText =
+                """
+                INSERT INTO smart_shelves (
+                    id, name, query, platform, genre, play_status, tag, favorites_only, unplayed_only, sort_order)
+                VALUES (
+                    $id, $name, $query, $platform, $genre, $status, $tag, $fav, $unplayed, $sort)
+                ON CONFLICT(id) DO UPDATE SET
+                    name = excluded.name,
+                    query = excluded.query,
+                    platform = excluded.platform,
+                    genre = excluded.genre,
+                    play_status = excluded.play_status,
+                    tag = excluded.tag,
+                    favorites_only = excluded.favorites_only,
+                    unplayed_only = excluded.unplayed_only,
+                    sort_order = excluded.sort_order
+                """;
+            command.Parameters.AddWithValue("$id", shelf.Id.ToString("D"));
+            command.Parameters.AddWithValue("$name", shelf.Name.Trim());
+            command.Parameters.AddWithValue("$query", string.IsNullOrWhiteSpace(shelf.Query) ? DBNull.Value : shelf.Query.Trim());
+            command.Parameters.AddWithValue("$platform", shelf.Platform is { } p ? (object)(int)p : DBNull.Value);
+            command.Parameters.AddWithValue("$genre", shelf.Genre is { } g ? (object)(int)g : DBNull.Value);
+            command.Parameters.AddWithValue("$status", shelf.PlayStatus is { } ps ? (object)(int)ps : DBNull.Value);
+            command.Parameters.AddWithValue("$tag", string.IsNullOrWhiteSpace(shelf.Tag) ? DBNull.Value : shelf.Tag.Trim());
+            command.Parameters.AddWithValue("$fav", shelf.FavoritesOnly ? 1 : 0);
+            command.Parameters.AddWithValue("$unplayed", shelf.UnplayedOnly ? 1 : 0);
+            command.Parameters.AddWithValue("$sort", shelf.SortOrder);
+            command.ExecuteNonQuery();
+        }
+    }
+
+    public void DeleteSmartShelf(Guid id)
+    {
+        lock (_gate)
+        {
+            using var connection = Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "DELETE FROM smart_shelves WHERE id = $id";
+            command.Parameters.AddWithValue("$id", id.ToString("D"));
+            command.ExecuteNonQuery();
+        }
+    }
+
     private static string SessionTime(DateTimeOffset value) => value.ToUniversalTime().ToString("O");
 
     public void UpdateIdentity(Guid id, GamePlatform platform, string appId)
@@ -494,7 +736,17 @@ public sealed class LibraryRepository
         }
     }
 
-    public void UpdateArtwork(Guid id, Genre genre, string? coverPath, string? heroPath, bool replaceCover, bool replaceHero, string? summary = null)
+    public void UpdateArtwork(
+        Guid id,
+        Genre genre,
+        string? coverPath,
+        string? heroPath,
+        bool replaceCover,
+        bool replaceHero,
+        string? summary = null,
+        string? logoPath = null,
+        bool replaceLogo = false,
+        bool force = false)
     {
         lock (_gate)
         {
@@ -503,19 +755,23 @@ public sealed class LibraryRepository
             command.CommandText =
                 """
                 UPDATE games
-                SET genre = CASE WHEN genre = $uncategorized THEN $genre ELSE genre END,
+                SET genre = CASE WHEN $force = 1 AND $genre <> $uncategorized THEN $genre WHEN genre = $uncategorized THEN $genre ELSE genre END,
                     cover_path = CASE WHEN $replaceCover = 1 THEN $cover ELSE COALESCE(cover_path, $cover) END,
                     hero_path = CASE WHEN $replaceHero = 1 THEN $hero ELSE COALESCE(hero_path, $hero) END,
-                    summary = COALESCE($summary, summary)
-                WHERE id = $id
+                    logo_path = CASE WHEN $replaceLogo = 1 THEN $logo ELSE COALESCE(logo_path, $logo) END,
+                    summary = CASE WHEN $force = 1 AND $summary IS NOT NULL THEN $summary ELSE COALESCE($summary, summary) END
+                WHERE id = $id AND ($force = 1 OR metadata_locked = 0)
                 """;
             command.Parameters.AddWithValue("$uncategorized", (int)Genre.Uncategorized);
             command.Parameters.AddWithValue("$genre", (int)genre);
             command.Parameters.AddWithValue("$cover", (object?)coverPath ?? DBNull.Value);
             command.Parameters.AddWithValue("$hero", (object?)heroPath ?? DBNull.Value);
+            command.Parameters.AddWithValue("$logo", (object?)logoPath ?? DBNull.Value);
             command.Parameters.AddWithValue("$summary", string.IsNullOrWhiteSpace(summary) ? DBNull.Value : summary.Trim());
             command.Parameters.AddWithValue("$replaceCover", replaceCover ? 1 : 0);
             command.Parameters.AddWithValue("$replaceHero", replaceHero ? 1 : 0);
+            command.Parameters.AddWithValue("$replaceLogo", replaceLogo ? 1 : 0);
+            command.Parameters.AddWithValue("$force", force ? 1 : 0);
             command.Parameters.AddWithValue("$id", id.ToString("D"));
             command.ExecuteNonQuery();
         }
@@ -723,12 +979,14 @@ public sealed class LibraryRepository
             """
             INSERT INTO games (
                 id, title, platform, genre, install_path, executable_path, working_directory,
-                platform_app_id, cover_path, hero_path, added_at, last_played_at,
-                play_time_seconds, is_favorite, sort_order, folder, summary, is_hidden)
+                platform_app_id, cover_path, hero_path, logo_path, added_at, last_played_at,
+                play_time_seconds, is_favorite, sort_order, folder, summary, is_hidden,
+                play_status, progress_note, tags, save_path, auto_backup_saves, metadata_locked)
             VALUES (
                 $id, $title, $platform, $genre, $install, $exe, $work,
-                $appId, $cover, $hero, $added, $played,
-                $play, $favorite, $sort, $folder, $summary, $hidden)
+                $appId, $cover, $hero, $logo, $added, $played,
+                $play, $favorite, $sort, $folder, $summary, $hidden,
+                $playStatus, $progressNote, $tags, $savePath, $autoBackup, $metadataLocked)
             """;
         BindGame(command, game);
         command.ExecuteNonQuery();
@@ -749,6 +1007,7 @@ public sealed class LibraryRepository
                 platform_app_id = $appId,
                 cover_path = $cover,
                 hero_path = $hero,
+                logo_path = $logo,
                 added_at = $added,
                 last_played_at = $played,
                 play_time_seconds = $play,
@@ -756,7 +1015,13 @@ public sealed class LibraryRepository
                 sort_order = $sort,
                 folder = $folder,
                 summary = $summary,
-                is_hidden = $hidden
+                is_hidden = $hidden,
+                play_status = $playStatus,
+                progress_note = $progressNote,
+                tags = $tags,
+                save_path = $savePath,
+                auto_backup_saves = $autoBackup,
+                metadata_locked = $metadataLocked
             WHERE id = $id
             """;
         BindGame(command, game);
@@ -805,6 +1070,7 @@ public sealed class LibraryRepository
         command.Parameters.AddWithValue("$appId", (object?)game.PlatformAppId ?? DBNull.Value);
         command.Parameters.AddWithValue("$cover", (object?)game.CoverPath ?? DBNull.Value);
         command.Parameters.AddWithValue("$hero", (object?)game.HeroPath ?? DBNull.Value);
+        command.Parameters.AddWithValue("$logo", (object?)game.LogoPath ?? DBNull.Value);
         command.Parameters.AddWithValue("$added", game.AddedAt.ToString("O"));
         command.Parameters.AddWithValue("$played", game.LastPlayedAt?.ToString("O") ?? (object)DBNull.Value);
         command.Parameters.AddWithValue("$play", game.PlayTimeSeconds);
@@ -813,6 +1079,12 @@ public sealed class LibraryRepository
         command.Parameters.AddWithValue("$folder", string.IsNullOrWhiteSpace(game.Folder) ? DBNull.Value : game.Folder);
         command.Parameters.AddWithValue("$summary", string.IsNullOrWhiteSpace(game.Summary) ? DBNull.Value : game.Summary);
         command.Parameters.AddWithValue("$hidden", game.IsHidden ? 1 : 0);
+        command.Parameters.AddWithValue("$playStatus", (int)game.PlayStatus);
+        command.Parameters.AddWithValue("$progressNote", string.IsNullOrWhiteSpace(game.ProgressNote) ? DBNull.Value : game.ProgressNote.Trim());
+        command.Parameters.AddWithValue("$tags", game.Tags.Count == 0 ? DBNull.Value : JsonSerializer.Serialize(game.Tags));
+        command.Parameters.AddWithValue("$savePath", string.IsNullOrWhiteSpace(game.SavePath) ? DBNull.Value : game.SavePath.Trim());
+        command.Parameters.AddWithValue("$autoBackup", game.AutoBackupSaves ? 1 : 0);
+        command.Parameters.AddWithValue("$metadataLocked", game.MetadataLocked ? 1 : 0);
     }
 
     private static void BindProfile(SqliteCommand command, LaunchProfileRecord profile)
@@ -840,6 +1112,7 @@ public sealed class LibraryRepository
             PlatformAppId = OptionalString(reader, "platform_app_id"),
             CoverPath = OptionalString(reader, "cover_path"),
             HeroPath = OptionalString(reader, "hero_path"),
+            LogoPath = OptionalString(reader, "logo_path"),
             AddedAt = DateTimeOffset.Parse(reader.GetString(reader.GetOrdinal("added_at"))),
             LastPlayedAt = OptionalString(reader, "last_played_at") is string played ? DateTimeOffset.Parse(played) : null,
             PlayTimeSeconds = reader.GetInt64(reader.GetOrdinal("play_time_seconds")),
@@ -848,6 +1121,12 @@ public sealed class LibraryRepository
             Folder = OptionalString(reader, "folder"),
             Summary = OptionalString(reader, "summary"),
             IsHidden = reader.GetInt32(reader.GetOrdinal("is_hidden")) != 0,
+            PlayStatus = (PlayStatus)reader.GetInt32(reader.GetOrdinal("play_status")),
+            ProgressNote = OptionalString(reader, "progress_note"),
+            Tags = ParseTags(OptionalString(reader, "tags")),
+            SavePath = OptionalString(reader, "save_path"),
+            AutoBackupSaves = reader.GetInt32(reader.GetOrdinal("auto_backup_saves")) != 0,
+            MetadataLocked = reader.GetInt32(reader.GetOrdinal("metadata_locked")) != 0,
         };
     }
 
@@ -887,5 +1166,25 @@ public sealed class LibraryRepository
     {
         var ordinal = reader.GetOrdinal(name);
         return reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
+    }
+
+    private static int? OptionalInt(SqliteDataReader reader, string name)
+    {
+        var ordinal = reader.GetOrdinal(name);
+        return reader.IsDBNull(ordinal) ? null : reader.GetInt32(ordinal);
+    }
+
+    private static List<string> ParseTags(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return [];
+        try
+        {
+            return JsonSerializer.Deserialize<List<string>>(raw) ?? [];
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
     }
 }

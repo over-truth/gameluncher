@@ -3,7 +3,10 @@ using Microsoft.Data.Sqlite;
 using GameLauncher.Core.Launching;
 using GameLauncher.Core.Metadata;
 using GameLauncher.Core.Models;
+using GameLauncher.Core.Saves;
 using GameLauncher.Core.Scanning;
+using GameLauncher.Core.Search;
+using GameLauncher.Core.Stats;
 
 int failed = 0;
 
@@ -377,6 +380,105 @@ var cry = SteamCoverLookup.Best("Far Cry 4",
     ("324340", "Far Cry 4 Season Pass", "app"),
 ]);
 Check(cry?.AppId == "298110", "cover search prefers the base game");
+
+// Phase 1 & 2 core tests: Pinyin search, play status, notes, tags, smart shelves, save backup, stats
+Check(PinyinSearch.Initials("黑神话：悟空") == "hshwk", $"pinyin 黑神话悟空 ({PinyinSearch.Initials("黑神话：悟空")})");
+Check(PinyinSearch.Initials("赛博朋克 2077") == "sbpk2077", $"pinyin 赛博朋克 ({PinyinSearch.Initials("赛博朋克 2077")})");
+Check(PinyinSearch.Initials("艾尔登法环") == "aedfh", $"pinyin 艾尔登法环 ({PinyinSearch.Initials("艾尔登法环")})");
+Check(PinyinSearch.Initials("只狼") == "zl", $"pinyin 只狼 ({PinyinSearch.Initials("只狼")})");
+Check(PinyinSearch.Initials("英雄联盟") == "yxlm", $"pinyin 英雄联盟 ({PinyinSearch.Initials("英雄联盟")})");
+Check(PinyinSearch.Initials("穿越火线") == "cyhx", $"pinyin 穿越火线 ({PinyinSearch.Initials("穿越火线")})");
+Check(PinyinSearch.Initials("地下城与勇士") == "dxcyys", $"pinyin 地下城与勇士 ({PinyinSearch.Initials("地下城与勇士")})");
+Check(PinyinSearch.Initials("原神") == "ys", $"pinyin 原神 ({PinyinSearch.Initials("原神")})");
+Check(PinyinSearch.Initials("博德之门") == "bdzm", $"pinyin 博德之门 ({PinyinSearch.Initials("博德之门")})");
+Check(PinyinSearch.Initials("Elden Ring") == "er", $"english initials ({PinyinSearch.Initials("Elden Ring")})");
+Check(PinyinSearch.Matches("黑神话：悟空", "hsh"), "pinyin prefix match");
+Check(PinyinSearch.Matches("黑神话：悟空", "wk"), "pinyin substring match");
+Check(PinyinSearch.Matches("The Witcher 3", "w3"), "english subsequence match");
+Check(!PinyinSearch.Matches("只狼", "xyz"), "pinyin non-match");
+
+var phaseRoot = Path.Combine(Path.GetTempPath(), "gamelauncher-phase12-" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(phaseRoot);
+try
+{
+    var repo2 = new LibraryRepository(Path.Combine(phaseRoot, "lib.db"));
+    repo2.Initialize();
+    var gameDir = Path.Combine(phaseRoot, "BlackMyth");
+    Directory.CreateDirectory(gameDir);
+    repo2.AddOrUpgrade(new DetectedGame
+    {
+        Title = "黑神话：悟空",
+        Platform = GamePlatform.Steam,
+        InstallPath = gameDir,
+        PlatformAppId = "2358720",
+        Confidence = DetectionConfidence.High,
+    }, Genre.Action);
+    var g = repo2.ListGames().Single();
+
+    repo2.UpdatePlayStatus(g.Id, PlayStatus.Playing);
+    repo2.UpdateProgressNote(g.Id, "打完虎先锋，准备去黄风阵");
+    repo2.UpdateTags(g.Id, ["魂系", "国产", "魂系"]);
+    repo2.UpdateMetadataLock(g.Id, true);
+    repo2.UpdateArtwork(g.Id, Genre.RolePlaying, "auto-cover.jpg", "auto-hero.jpg", true, true, "auto", "auto-logo.png", true, force: false);
+    var lockedGame = repo2.Get(g.Id)!;
+    Check(lockedGame.PlayStatus == PlayStatus.Playing, "play status persisted");
+    Check(lockedGame.ProgressNote == "打完虎先锋，准备去黄风阵", "progress note persisted");
+    Check(lockedGame.Tags.SequenceEqual(["魂系", "国产"]), "tags deduplicated and persisted");
+    Check(lockedGame.MetadataLocked && lockedGame.CoverPath is null && lockedGame.LogoPath is null, "metadata lock blocks auto artwork");
+
+    repo2.UpdateCustomArtwork(g.Id, coverPath: "custom-cover.png", logoPath: "custom-logo.png", setCover: true, setLogo: true);
+    var customArt = repo2.Get(g.Id)!;
+    Check(customArt.CoverPath == "custom-cover.png" && customArt.LogoPath == "custom-logo.png", "custom artwork persisted");
+
+    var shelf = new SmartShelfRecord
+    {
+        Name = "国产魂系",
+        Tag = "魂系",
+        PlayStatus = PlayStatus.Playing,
+    };
+    repo2.SaveSmartShelf(shelf);
+    var shelves = repo2.ListSmartShelves();
+    Check(shelves.Count == 1 && shelves[0].Name == "国产魂系" && shelves[0].Tag == "魂系", "smart shelf saved");
+    repo2.DeleteSmartShelf(shelf.Id);
+    Check(repo2.ListSmartShelves().Count == 0, "smart shelf deleted");
+
+    // Save backup time machine
+    var saveDir = Path.Combine(phaseRoot, "saves");
+    Directory.CreateDirectory(saveDir);
+    var saveFile = Path.Combine(saveDir, "slot1.sav");
+    File.WriteAllText(saveFile, "version-1");
+    repo2.UpdateSaveConfig(g.Id, saveDir, autoBackup: true);
+    var withSave = repo2.Get(g.Id)!;
+    Check(withSave.SavePath == saveDir && withSave.AutoBackupSaves, "save config persisted");
+
+    var backupSvc = new SaveBackupService(Path.Combine(phaseRoot, "backups"));
+    var b1 = backupSvc.Backup(withSave, "打虎先锋前");
+    File.WriteAllText(saveFile, "version-2-corrupted");
+    backupSvc.Restore(withSave, b1.FilePath);
+    Check(File.ReadAllText(saveFile) == "version-1", "save restore brings back v1");
+    var allBackups = backupSvc.ListBackups(g.Id);
+    Check(allBackups.Count == 2 && allBackups.Any(b => b.Note == "还原前安全快照"), "restore creates pre-restore safety snapshot");
+
+    // Stats service
+    var now = new DateTimeOffset(2026, 11, 26, 22, 0, 0, TimeSpan.FromHours(8));
+    repo2.RecordSession(g.Id, now.AddDays(-2), 3600);
+    repo2.RecordSession(g.Id, now.AddDays(-1), 5400);
+    repo2.RecordSession(g.Id, now.AddHours(-1), 1800);
+    var stats = StatsService.Compute(repo2, now, heatmapWeeks: 4);
+    Check(stats.TotalSeconds == 10800 && stats.TotalSessions == 3, "stats total seconds and sessions");
+    Check(stats.CurrentStreakDays == 3 && stats.LongestStreakDays == 3, "stats streak calculation");
+    Check(stats.Heatmap.Count == 28 && stats.TopGames.Count == 1 && stats.RecentJourneys.Count == 3, "stats heatmap, top games, journeys");
+}
+finally
+{
+    try
+    {
+        Directory.Delete(phaseRoot, recursive: true);
+    }
+    catch (IOException)
+    {
+    }
+}
 
 Console.WriteLine(failed == 0 ? "all checks passed" : $"{failed} failed");
 return failed == 0 ? 0 : 1;

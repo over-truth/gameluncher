@@ -1,6 +1,7 @@
 using GameLauncher.Core.Data;
 using GameLauncher.Core.Launching;
 using GameLauncher.Core.Metadata;
+using GameLauncher.Core.Saves;
 using GameLauncher.Core.Scanning;
 using Microsoft.UI.Xaml;
 
@@ -13,6 +14,7 @@ public partial class App : Application
     public static ScanService Scanner { get; private set; } = null!;
     public static LaunchService Launcher { get; private set; } = null!;
     public static SteamMetadataClient Metadata { get; private set; } = null!;
+    public static SaveBackupService Saves { get; private set; } = null!;
 
     public App()
     {
@@ -30,6 +32,7 @@ public partial class App : Application
         Scanner = new ScanService();
         Launcher = new LaunchService(Library);
         Metadata = new SteamMetadataClient(Path.Combine(root, "covers"));
+        Saves = new SaveBackupService(Path.Combine(root, "save-backups"));
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)

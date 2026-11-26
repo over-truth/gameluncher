@@ -1,9 +1,41 @@
 using GameLauncher.Core.Models;
+using Windows.UI;
 
 namespace GameLauncher;
 
 public static class Labels
 {
+    public static string PlayStatusName(PlayStatus status) => status switch
+    {
+        PlayStatus.Playing => "正在玩",
+        PlayStatus.Backlog => "吃灰待玩",
+        PlayStatus.OnHold => "搁置中",
+        PlayStatus.Completed => "已通关",
+        PlayStatus.Dropped => "已弃坑",
+        _ => "未标记",
+    };
+
+    public static Color PlayStatusColor(PlayStatus status) => status switch
+    {
+        PlayStatus.Playing => Color.FromArgb(255, 92, 214, 152),
+        PlayStatus.Backlog => Color.FromArgb(255, 134, 174, 240),
+        PlayStatus.OnHold => Color.FromArgb(255, 224, 174, 96),
+        PlayStatus.Completed => Color.FromArgb(255, 231, 177, 90),
+        PlayStatus.Dropped => Color.FromArgb(255, 176, 128, 128),
+        _ => Color.FromArgb(255, 167, 160, 148),
+    };
+
+    public static string FormatBytes(long bytes)
+    {
+        if (bytes < 1024)
+            return $"{bytes} B";
+        if (bytes < 1024 * 1024)
+            return $"{bytes / 1024.0:0.0} KB";
+        if (bytes < 1024L * 1024 * 1024)
+            return $"{bytes / (1024.0 * 1024):0.0} MB";
+        return $"{bytes / (1024.0 * 1024 * 1024):0.00} GB";
+    }
+
     public static string GenreName(Genre genre) => genre switch
     {
         Genre.Shooter => "射击",
@@ -108,6 +140,21 @@ public static class Labels
         new(LaunchKind.Platform, "通过平台"),
         new(LaunchKind.Executable, "直接运行"),
     ];
+
+    public static IReadOnlyList<PlayStatusOption> AllPlayStatuses { get; } =
+    [
+        new(PlayStatus.None, "未标记"),
+        new(PlayStatus.Playing, "正在玩"),
+        new(PlayStatus.Backlog, "吃灰待玩"),
+        new(PlayStatus.OnHold, "搁置中"),
+        new(PlayStatus.Completed, "已通关"),
+        new(PlayStatus.Dropped, "已弃坑"),
+    ];
+
+    public static IReadOnlyList<string> SuggestedTags { get; } =
+    [
+        "国产", "魂系", "肉鸽", "开放世界", "联机", "摸鱼短局", "剧情神作", "二周目", "手柄推荐", "Mod",
+    ];
 }
 
 public sealed record GenreOption(Genre Genre, string Name);
@@ -115,6 +162,7 @@ public sealed record GenreFilter(Genre? Genre, string Name);
 public sealed record PlatformFilter(GamePlatform? Platform, string Name);
 public sealed record SortOption(GameSort Sort, string Name);
 public sealed record KindOption(LaunchKind Kind, string Name);
+public sealed record PlayStatusOption(PlayStatus Status, string Name);
 
 public enum GameSort
 {

@@ -27,6 +27,14 @@ public sealed partial class CoverCard : UserControl
         args.Handled = true;
     }
 
+    private void OnDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        if (DataContext is not GameItemViewModel vm || !vm.CanPlay)
+            return;
+        vm.PlayCommand?.Execute(null);
+        e.Handled = true;
+    }
+
     private LibraryPage? FindPage()
     {
         DependencyObject? current = this;

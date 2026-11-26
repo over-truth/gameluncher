@@ -13,12 +13,19 @@ public sealed class TrayIcon : IDisposable
     private const uint CallbackMessage = 0x8000 + 1;
     private const uint IconId = 1;
     private const int FirstCommand = 1;
+    private const int HotkeyId = 0x474C;
+    private const uint WmHotkey = 0x0312;
+    private const uint ModAlt = 0x0001;
+    private const uint ModControl = 0x0002;
+    private const uint ModNoRepeat = 0x4000;
+    private const uint VkSpace = 0x20;
 
     private readonly WndProc _proc;
     private readonly IntPtr _window;
     private readonly IntPtr _icon;
     private readonly string _tip;
     private readonly uint _taskbarCreated;
+    private readonly bool _hotkeyRegistered;
     private bool _disposed;
 
     public TrayIcon(string iconPath, string tip)
@@ -40,9 +47,23 @@ public sealed class TrayIcon : IDisposable
         if (File.Exists(iconPath))
             _icon = LoadImage(IntPtr.Zero, iconPath, ImageIcon, size, size, LrLoadFromFile);
         Add();
+        if (RegisterHotKey(_window, HotkeyId, ModAlt | ModNoRepeat, VkSpace))
+        {
+            _hotkeyRegistered = true;
+            HotkeyLabel = "Alt+Space";
+        }
+        else if (RegisterHotKey(_window, HotkeyId, ModControl | ModAlt | ModNoRepeat, VkSpace))
+        {
+            _hotkeyRegistered = true;
+            HotkeyLabel = "Ctrl+Alt+Space";
+        }
     }
 
     public event Action? Invoked;
+    public event Action? HotkeyInvoked;
+
+    public bool GlobalHotkeyAvailable => _hotkeyRegistered;
+    public string HotkeyLabel { get; } = "Ctrl+K";
 
     public Func<IReadOnlyList<TrayItem>>? Menu { get; set; }
 
@@ -60,6 +81,8 @@ public sealed class TrayIcon : IDisposable
         if (_disposed)
             return;
         _disposed = true;
+        if (_hotkeyRegistered)
+            UnregisterHotKey(_window, HotkeyId);
         var data = Data(0);
         Shell_NotifyIcon(NimDelete, ref data);
         DestroyWindow(_window);
@@ -104,6 +127,20 @@ public sealed class TrayIcon : IDisposable
                         ShowMenu();
                         break;
                 }
+            }
+            catch (Exception ex)
+            {
+                App.WriteCrash(ex);
+            }
+
+            return IntPtr.Zero;
+        }
+
+        if (message == WmHotkey && wParam.ToInt32() == HotkeyId)
+        {
+            try
+            {
+                HotkeyInvoked?.Invoke();
             }
             catch (Exception ex)
             {
@@ -272,4 +309,10 @@ public sealed class TrayIcon : IDisposable
 
     [DllImport("user32.dll")]
     private static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 }

@@ -26,6 +26,8 @@ public sealed class GameItemViewModel : Observable
     private GameRecord _record;
     private bool _selected;
     private LaunchState _state;
+    private double _cardWidth = 168;
+    private double _coverHeight = 240;
 
     public GameItemViewModel(GameRecord record)
     {
@@ -61,6 +63,12 @@ public sealed class GameItemViewModel : Observable
 
     public string GenreLabel => Labels.GenreName(_record.Genre);
     public string? Summary => string.IsNullOrWhiteSpace(_record.Summary) ? null : _record.Summary.Trim();
+    public string? ProgressNote => string.IsNullOrWhiteSpace(_record.ProgressNote) ? null : _record.ProgressNote.Trim();
+    public bool HasProgressNote => ProgressNote is not null;
+    public IReadOnlyList<string> Tags => _record.Tags;
+    public string PlayStatusLabel => Labels.PlayStatusName(_record.PlayStatus);
+    public Visibility PlayStatusVisibility => !IsRunning && _record.PlayStatus != PlayStatus.None ? Visibility.Visible : Visibility.Collapsed;
+    public Brush PlayStatusBrush => new SolidColorBrush(Labels.PlayStatusColor(_record.PlayStatus));
     public string HeroSubtitle
     {
         get
@@ -74,7 +82,37 @@ public sealed class GameItemViewModel : Observable
     public string StateBadge => _state == LaunchState.Starting ? "正在启动" : "正在运行";
     public ImageSource? Cover { get; private set; }
     public ImageSource? Hero { get; private set; }
+    public ImageSource? Logo { get; private set; }
+    public bool HasLogo => Logo is not null;
+    public Visibility LogoVisibility => HasLogo ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility TitleVisibility => HasLogo ? Visibility.Collapsed : Visibility.Visible;
     public Stretch CoverStretch { get; private set; } = Stretch.UniformToFill;
+    public double CardWidth
+    {
+        get => _cardWidth;
+        set
+        {
+            if (Math.Abs(_cardWidth - value) < 0.1)
+                return;
+            _cardWidth = value;
+            OnPropertyChanged(nameof(CardWidth));
+        }
+    }
+
+    public double CoverHeight
+    {
+        get => _coverHeight;
+        set
+        {
+            if (Math.Abs(_coverHeight - value) < 0.1)
+                return;
+            _coverHeight = value;
+            OnPropertyChanged(nameof(CoverHeight));
+            OnPropertyChanged(nameof(CardHeight));
+        }
+    }
+
+    public double CardHeight => _coverHeight + 60;
     public Brush Placeholder { get; }
     public Brush AccentBorder => _selected
         ? new SolidColorBrush(Color.FromArgb(255, 231, 177, 90))
@@ -142,6 +180,11 @@ public sealed class GameItemViewModel : Observable
         OnPropertyChanged(nameof(GenreLabel));
         OnPropertyChanged(nameof(Summary));
         OnPropertyChanged(nameof(SummaryVisibility));
+        OnPropertyChanged(nameof(ProgressNote));
+        OnPropertyChanged(nameof(HasProgressNote));
+        OnPropertyChanged(nameof(Tags));
+        OnPropertyChanged(nameof(PlayStatusLabel));
+        OnPropertyChanged(nameof(PlayStatusBrush));
         NotifyPresence();
     }
 
@@ -151,8 +194,13 @@ public sealed class GameItemViewModel : Observable
         OnPropertyChanged(nameof(ContinueMeta));
         OnPropertyChanged(nameof(Cover));
         OnPropertyChanged(nameof(Hero));
+        OnPropertyChanged(nameof(Logo));
+        OnPropertyChanged(nameof(HasLogo));
+        OnPropertyChanged(nameof(LogoVisibility));
+        OnPropertyChanged(nameof(TitleVisibility));
         OnPropertyChanged(nameof(CoverStretch));
         OnPropertyChanged(nameof(FavoriteVisibility));
+        OnPropertyChanged(nameof(PlayStatusVisibility));
         OnPropertyChanged(nameof(LetterVisibility));
         OnPropertyChanged(nameof(PortraitVisibility));
         OnPropertyChanged(nameof(WideVisibility));
@@ -172,6 +220,7 @@ public sealed class GameItemViewModel : Observable
     {
         Cover = Load(_record.CoverPath, 480);
         Hero = Load(_record.HeroPath ?? _record.CoverPath, 1280);
+        Logo = Load(_record.LogoPath, 640);
         CoverStretch = ImageSize.IsPortrait(_record.CoverPath) ? Stretch.UniformToFill : Stretch.Uniform;
     }
 
@@ -181,6 +230,7 @@ public sealed class GameItemViewModel : Observable
             return null;
         var image = new BitmapImage
         {
+            CreateOptions = BitmapCreateOptions.IgnoreImageCache,
             DecodePixelWidth = decodeWidth,
             UriSource = new Uri(Path.GetFullPath(path)),
         };

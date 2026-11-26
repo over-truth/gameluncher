@@ -30,6 +30,16 @@ public enum LaunchKind
     Executable = 1,
 }
 
+public enum PlayStatus
+{
+    None = 0,
+    Playing = 1,
+    Backlog = 2,
+    OnHold = 3,
+    Completed = 4,
+    Dropped = 5,
+}
+
 public enum DetectionConfidence
 {
     High = 0,

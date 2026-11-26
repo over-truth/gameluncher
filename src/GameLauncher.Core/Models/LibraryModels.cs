@@ -12,6 +12,7 @@ public sealed class GameRecord
     public string? PlatformAppId { get; set; }
     public string? CoverPath { get; set; }
     public string? HeroPath { get; set; }
+    public string? LogoPath { get; set; }
     public string? Summary { get; set; }
     public bool IsHidden { get; set; }
     public DateTimeOffset AddedAt { get; set; }
@@ -20,12 +21,39 @@ public sealed class GameRecord
     public bool IsFavorite { get; set; }
     public int SortOrder { get; set; }
     public string? Folder { get; set; }
+    public PlayStatus PlayStatus { get; set; }
+    public string? ProgressNote { get; set; }
+    public List<string> Tags { get; set; } = [];
+    public string? SavePath { get; set; }
+    public bool AutoBackupSaves { get; set; }
+    public bool MetadataLocked { get; set; }
     public List<LaunchProfileRecord> Profiles { get; set; } = [];
 
     public LaunchProfileRecord? DefaultProfile => Profiles.FirstOrDefault(profile => profile.IsDefault) ?? Profiles.FirstOrDefault();
 }
 
 public sealed record PlaySession(Guid GameId, DateTimeOffset StartedAt, long Seconds);
+
+public sealed class SmartShelfRecord
+{
+    public Guid Id { get; set; }
+    public string Name { get; set; } = "";
+    public string? Query { get; set; }
+    public GamePlatform? Platform { get; set; }
+    public Genre? Genre { get; set; }
+    public PlayStatus? PlayStatus { get; set; }
+    public string? Tag { get; set; }
+    public bool FavoritesOnly { get; set; }
+    public bool UnplayedOnly { get; set; }
+    public int SortOrder { get; set; }
+}
+
+public sealed record SaveBackupInfo(
+    string FilePath,
+    string FileName,
+    DateTimeOffset CreatedAt,
+    long SizeBytes,
+    string? Note);
 
 public sealed class LaunchProfileRecord
 {

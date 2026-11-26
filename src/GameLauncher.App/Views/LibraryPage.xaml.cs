@@ -1,29 +1,74 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
+using System.Runtime.InteropServices.WindowsRuntime;
 using GameLauncher;
 using GameLauncher.Core.Launching;
+using GameLauncher.Core.Metadata;
 using GameLauncher.Core.Models;
+using GameLauncher.Core.Search;
 using GameLauncher.ViewModels;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.ApplicationModel.DataTransfer;
+using Windows.Graphics.Imaging;
 using Windows.Storage.Pickers;
+using Windows.Storage.Streams;
 using Windows.System;
+using Windows.UI;
 using WinRT.Interop;
 
 namespace GameLauncher.Views;
 
 public sealed partial class LibraryPage : Page
 {
+    private enum BuiltInShelf
+    {
+        All,
+        Playing,
+        Unplayed,
+        Completed,
+        Favorites,
+        Custom,
+    }
+
+    private enum RandomScope
+    {
+        AllPlayable,
+        Unplayed,
+        Playing,
+        Favorites,
+        CurrentView,
+    }
+
     private readonly List<GameItemViewModel> _all = [];
     private readonly ObservableCollection<GameItemViewModel> _shown = [];
+    private readonly List<SmartShelfRecord> _customShelves = [];
+    private readonly Random _rng = new();
+
     private bool _hall = true;
     private bool _favoritesOnly;
+    private bool _unplayedOnly;
+    private PlayStatus? _statusFilter;
+    private string? _tagFilter;
+    private BuiltInShelf _activeBuiltIn = BuiltInShelf.All;
+    private Guid? _activeCustomShelfId;
+
+    private int _gridDensity = 1; // 0=Small, 1=Medium, 2=Large
+    private int _detailTab; // 0=Overview, 1=Launch, 2=SaveArt
+    private GameItemViewModel? _selectedItem;
     private bool _suspend;
     private CancellationTokenSource? _enrich;
+    private CancellationTokenSource? _accentCts;
+    private CancellationTokenSource? _randomCts;
     private (Guid Id, string? Problem)? _reveal;
+    private ImageSource? _currentBackdrop;
+
+    private RandomScope _randomScope = RandomScope.AllPlayable;
+    private GameItemViewModel? _randomPicked;
 
     public LibraryPage()
     {
@@ -35,10 +80,15 @@ public sealed partial class LibraryPage : Page
         SortBox.ItemsSource = Labels.Sorts;
         SortBox.SelectedIndex = 0;
         GameGenreBox.ItemsSource = Labels.AllGenres;
+        DetailStatusBox.ItemsSource = Labels.AllPlayStatuses;
         KindBox.ItemsSource = Labels.LaunchKinds;
-        FavoriteFilterButton.Opacity = 0.55;
         Covers.ItemsSource = _shown;
         Filmstrip.ItemsSource = _shown;
+        HandCursor.Apply(HeroNoteButton);
+        BuildSuggestedTags();
+        SelectDetailTab(0);
+        UpdateDensityButtons();
+
         Loaded += (_, _) =>
         {
             App.Launcher.ActivityChanged += OnActivity;
@@ -49,11 +99,53 @@ public sealed partial class LibraryPage : Page
         {
             App.Launcher.ActivityChanged -= OnActivity;
             _enrich?.Cancel();
+            _accentCts?.Cancel();
+            _randomCts?.Cancel();
         };
+    }
+
+    public GameItemViewModel? Current => _selectedItem ?? (Filmstrip.SelectedItem as GameItemViewModel);
+
+    public void ReloadExternal() => Reload();
+
+    public void ToggleView()
+    {
+        _hall = !_hall;
+        Present();
+    }
+
+    public void OpenRandomPicker()
+    {
+        RandomOverlay.Visibility = Visibility.Visible;
+        RebuildRandomScopes();
+        _ = SpinRandomAsync();
     }
 
     public bool HandleKey(VirtualKey key, bool ctrl)
     {
+        if (RandomOverlay.Visibility == Visibility.Visible)
+        {
+            if (key == VirtualKey.Escape)
+            {
+                CloseRandomOverlay();
+                return true;
+            }
+
+            if (key == VirtualKey.Enter && _randomPicked is not null)
+            {
+                OnPlayRandom(this, new RoutedEventArgs());
+                return true;
+            }
+
+            if (key == VirtualKey.Space)
+            {
+                _ = SpinRandomAsync();
+                return true;
+            }
+
+            return false;
+        }
+
         if (ctrl && key == VirtualKey.F)
         {
             SearchBox.Focus(FocusState.Keyboard);
@@ -63,6 +155,12 @@ public sealed partial class LibraryPage : Page
 
         if (key == VirtualKey.Escape)
         {
+            if (HeroNoteEditor.Visibility == Visibility.Visible)
+            {
+                CloseHeroNoteEditor();
+                return true;
+            }
+
             if (DetailPane.Visibility == Visibility.Visible)
             {
                 DetailPane.Visibility = Visibility.Collapsed;
@@ -72,6 +170,13 @@ public sealed partial class LibraryPage : Page
             if (SearchBox.Text.Length > 0)
             {
                 SearchBox.Text = "";
+                return true;
+            }
+
+            if (_tagFilter is not null || _statusFilter is not null || _favoritesOnly || _unplayedOnly)
+            {
+                ClearShelfFilters();
+                ApplyFilter();
                 return true;
             }
 
@@ -89,41 +194,73 @@ public sealed partial class LibraryPage : Page
             return true;
         }
 
-        if (!_hall || _shown.Count == 0 || key is not (VirtualKey.Left or VirtualKey.Right))
-            return false;
+        if (_hall && _shown.Count > 0 && key is (VirtualKey.Left or VirtualKey.Right))
+        {
+            var index = Current is null ? 0 : _shown.IndexOf(Current);
+            if (index < 0)
+                index = 0;
+            index = key == VirtualKey.Right ? Math.Min(_shown.Count - 1, index + 1) : Math.Max(0, index - 1);
+            SelectGame(_shown[index], scrollFilmstrip: true);
+            return true;
+        }
 
-        var index = Current is null ? 0 : _shown.IndexOf(Current);
-        if (index < 0)
-            index = 0;
-        index = key == VirtualKey.Right ? Math.Min(_shown.Count - 1, index + 1) : Math.Max(0, index - 1);
-        Filmstrip.SelectedItem = _shown[index];
-        Filmstrip.ScrollIntoView(_shown[index]);
-        return true;
+        // Type-to-search: typing A-Z or 0-9 jumps straight into the search box (with Pinyin initials support).
+        if (!ctrl && TryKeyToChar(key, out var typed))
+        {
+            SearchBox.Focus(FocusState.Keyboard);
+            SearchBox.Text += typed;
+            SearchBox.SelectionStart = SearchBox.Text.Length;
+            return true;
+        }
+
+        return false;
     }
 
-    private GameItemViewModel? Current => Filmstrip.SelectedItem as GameItemViewModel;
+    private static bool TryKeyToChar(VirtualKey key, out char ch)
+    {
+        if (key is >= VirtualKey.A and <= VirtualKey.Z)
+        {
+            ch = (char)('a' + (key - VirtualKey.A));
+            return true;
+        }
+
+        if (key is >= VirtualKey.Number0 and <= VirtualKey.Number9)
+        {
+            ch = (char)('0' + (key - VirtualKey.Number0));
+            return true;
+        }
+
+        ch = '\0';
+        return false;
+    }
 
     private void Reload()
     {
-        var selected = Current?.Record.Id;
+        var selectedId = Current?.Record.Id;
         _all.Clear();
         foreach (var record in App.Library.ListGames())
         {
             if (record.IsHidden)
                 continue;
             var vm = new GameItemViewModel(record) { State = App.Launcher.StateOf(record.Id) };
-            vm.OpenCommand = new RelayCommand(() => Open(vm));
+            ApplyCardSize(vm);
+            vm.OpenCommand = new RelayCommand(() => OnCardClicked(vm));
             vm.PlayCommand = new RelayCommand(() => _ = PlayOrLocate(vm));
             _all.Add(vm);
         }
 
+        _customShelves.Clear();
+        _customShelves.AddRange(App.Library.ListSmartShelves());
+
         RefreshGenreFilters();
+        RebuildShelvesBar();
         ApplyFilter();
-        if (selected is Guid id)
+
+        if (selectedId is Guid id)
         {
             var match = _shown.FirstOrDefault(item => item.Record.Id == id);
             if (match is not null)
-                Filmstrip.SelectedItem = match;
+                SelectGame(match, scrollFilmstrip: true);
         }
 
         _enrich?.Cancel();
@@ -152,18 +289,50 @@ public sealed partial class LibraryPage : Page
 
         if (!ReferenceEquals(Current, vm))
             return;
-        HeroTitle.Text = vm.Title;
-        HeroMeta.Text = vm.HeroSubtitle;
-        HeroSummary.Text = vm.Summary ?? "";
-        HeroSummary.Visibility = vm.SummaryVisibility;
-        PaintLaunch(vm);
-        SetBackdrop(vm);
+        ShowHero(vm);
+    }
+
+    private void OnCardClicked(GameItemViewModel vm)
+    {
+        if (_hall)
+        {
+            SelectGame(vm, scrollFilmstrip: true);
+            return;
+        }
+
+        // In Grid View: stay in Grid View, highlight card, and show/update the Detail Drawer!
+        SelectGame(vm, scrollFilmstrip: false);
+        DetailPane.Visibility = Visibility.Visible;
+        PopulateDetail(vm);
+    }
+
+    private void SelectGame(GameItemViewModel vm, bool scrollFilmstrip)
+    {
+        _selectedItem = vm;
+        foreach (var item in _all)
+            item.IsSelected = ReferenceEquals(item, vm);
+
+        _suspend = true;
+        if (_shown.Contains(vm))
+        {
+            Filmstrip.SelectedItem = vm;
+            if (scrollFilmstrip && _hall)
+                Filmstrip.ScrollIntoView(vm);
+            Covers.SelectedItem = vm;
+        }
+        _suspend = false;
+
+        ShowHero(vm);
+        if (DetailPane.Visibility == Visibility.Visible)
+            PopulateDetail(vm);
     }
 
     private void PaintLaunch(GameItemViewModel vm)
     {
         LaunchButton.Content = vm.LaunchLabel;
         LaunchButton.IsEnabled = vm.State != LaunchState.Running;
+        DetailPlayButton.Content = vm.LaunchLabel;
+        DetailPlayButton.IsEnabled = vm.State != LaunchState.Running;
         var session = SessionLine(vm);
         HeroSession.Text = session;
         HeroSession.Visibility = session.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
@@ -203,17 +372,48 @@ public sealed partial class LibraryPage : Page
     {
         IEnumerable<GameItemViewModel> query = _all;
         var text = SearchBox.Text.Trim();
+        var scored = new Dictionary<Guid, int>();
+
         if (text.Length > 0)
         {
-            query = query.Where(item =>
-                item.Title.Contains(text, StringComparison.OrdinalIgnoreCase) ||
-                item.PlatformLabel.Contains(text, StringComparison.OrdinalIgnoreCase) ||
-                item.GenreLabel.Contains(text, StringComparison.OrdinalIgnoreCase) ||
-                (item.Record.Folder?.Contains(text, StringComparison.OrdinalIgnoreCase) ?? false));
+            var matched = new List<GameItemViewModel>();
+            foreach (var item in query)
+            {
+                var best = Math.Max(
+                    PinyinSearch.Score(item.Title, text),
+                    Math.Max(
+                        PinyinSearch.Score(item.PlatformLabel, text),
+                        Math.Max(
+                            PinyinSearch.Score(item.GenreLabel, text),
+                            PinyinSearch.Score(item.Record.Folder, text))));
+                foreach (var tag in item.Record.Tags)
+                {
+                    var tagScore = PinyinSearch.Score(tag, text);
+                    if (tagScore > best)
+                        best = tagScore;
+                }
+
+                if (best > 0)
+                {
+                    scored[item.Record.Id] = best;
+                    matched.Add(item);
+                }
+            }
+
+            query = matched;
         }
 
         if (_favoritesOnly)
             query = query.Where(item => item.Record.IsFavorite);
+
+        if (_unplayedOnly)
+            query = query.Where(item => item.Record.PlayTimeSeconds == 0 && item.Record.LastPlayedAt is null);
+
+        if (_statusFilter is { } status)
+            query = query.Where(item => item.Record.PlayStatus == status);
+
+        if (!string.IsNullOrWhiteSpace(_tagFilter))
+            query = query.Where(item => item.Record.Tags.Any(t => t.Equals(_tagFilter, StringComparison.OrdinalIgnoreCase)));
 
         if (FilterPlatformBox.SelectedItem is PlatformFilter { Platform: { } platform })
             query = query.Where(item => item.Record.Platform == platform);
@@ -222,16 +422,25 @@ public sealed partial class LibraryPage : Page
             query = query.Where(item => item.Record.Genre == genre);
 
         var sort = SortBox.SelectedItem is SortOption option ? option.Sort : GameSort.Recent;
-        query = sort switch
+        if (text.Length > 0)
         {
-            GameSort.Name => query.OrderBy(item => item.Title, StringComparer.CurrentCultureIgnoreCase),
-            GameSort.PlayTime => query.OrderByDescending(item => item.Record.PlayTimeSeconds).ThenBy(item => item.Title, StringComparer.CurrentCultureIgnoreCase),
-            GameSort.Added => query.OrderByDescending(item => item.Record.AddedAt),
-            GameSort.Genre => query.OrderBy(item => item.GenreLabel, StringComparer.CurrentCultureIgnoreCase).ThenBy(item => item.Title, StringComparer.CurrentCultureIgnoreCase),
-            GameSort.Platform => query.OrderBy(item => item.PlatformLabel, StringComparer.CurrentCultureIgnoreCase).ThenBy(item => item.Title, StringComparer.CurrentCultureIgnoreCase),
-            GameSort.Custom => query.OrderBy(item => item.Record.SortOrder).ThenBy(item => item.Title, StringComparer.CurrentCultureIgnoreCase),
-            _ => query.OrderByDescending(item => item.Record.LastPlayedAt ?? DateTimeOffset.MinValue).ThenByDescending(item => item.Record.AddedAt),
-        };
+            query = query
+                .OrderByDescending(item => scored.GetValueOrDefault(item.Record.Id))
+                .ThenByDescending(item => item.Record.LastPlayedAt ?? DateTimeOffset.MinValue);
+        }
+        else
+        {
+            query = sort switch
+            {
+                GameSort.Name => query.OrderBy(item => item.Title, StringComparer.CurrentCultureIgnoreCase),
+                GameSort.PlayTime => query.OrderByDescending(item => item.Record.PlayTimeSeconds).ThenBy(item => item.Title, StringComparer.CurrentCultureIgnoreCase),
+                GameSort.Added => query.OrderByDescending(item => item.Record.AddedAt),
+                GameSort.Genre => query.OrderBy(item => item.GenreLabel, StringComparer.CurrentCultureIgnoreCase).ThenBy(item => item.Title, StringComparer.CurrentCultureIgnoreCase),
+                GameSort.Platform => query.OrderBy(item => item.PlatformLabel, StringComparer.CurrentCultureIgnoreCase).ThenBy(item => item.Title, StringComparer.CurrentCultureIgnoreCase),
+                GameSort.Custom => query.OrderBy(item => item.Record.SortOrder).ThenBy(item => item.Title, StringComparer.CurrentCultureIgnoreCase),
+                _ => query.OrderByDescending(item => item.Record.LastPlayedAt ?? DateTimeOffset.MinValue).ThenByDescending(item => item.Record.AddedAt),
+            };
+        }
 
         var next = query.ToList();
         _suspend = true;
@@ -239,9 +448,12 @@ public sealed partial class LibraryPage : Page
         foreach (var item in next)
             _shown.Add(item);
         _suspend = false;
+
+        var tagSuffix = string.IsNullOrWhiteSpace(_tagFilter) ? "" : $" · 标签「{_tagFilter}」";
         CountText.Text = _shown.Count == _all.Count
-            ? $"{_all.Count} 个游戏"
-            : $"{_shown.Count} / {_all.Count} 个游戏";
+            ? $"{_all.Count} 个游戏{tagSuffix}"
+            : $"{_shown.Count} / {_all.Count} 个游戏{tagSuffix}";
+        RebuildShelvesBar();
         Present();
     }
 
@@ -253,21 +465,72 @@ public sealed partial class LibraryPage : Page
         NoMatch.Visibility = noMatch ? Visibility.Visible : Visibility.Collapsed;
         HallView.Visibility = _hall && _shown.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         Covers.Visibility = !_hall && _shown.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        DensityPanel.Visibility = !_hall && _shown.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        // Hall filmstrip always uses consistent standard card size; Grid uses chosen density.
+        foreach (var vm in _all)
+            ApplyCardSize(vm);
+
         var reorder = !_hall && CanReorder;
         Covers.CanReorderItems = reorder;
         Covers.CanDragItems = reorder;
-        HintText.Text = reorder ? "拖动封面即可调整顺序。" : "";
-        HintText.Visibility = reorder ? Visibility.Visible : Visibility.Collapsed;
+        HintText.Text = reorder ? "拖动封面可自定义排序 · 双击封面直接启动" : (!_hall ? "单击看详情 · 双击直接启动" : "");
+        HintText.Visibility = HintText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         RebuildContinue();
         MarkViewButtons();
 
-        if (!_hall || _shown.Count == 0)
+        if (_shown.Count == 0)
             return;
 
         if (Current is null || !_shown.Contains(Current))
-            Filmstrip.SelectedItem = _shown[0];
+            SelectGame(_shown[0], scrollFilmstrip: true);
         else
             ShowHero(Current);
+    }
+
+    private void ApplyCardSize(GameItemViewModel vm)
+    {
+        if (_hall)
+        {
+            vm.CardWidth = 168;
+            vm.CoverHeight = 240;
+            return;
+        }
+
+        (vm.CardWidth, vm.CoverHeight) = _gridDensity switch
+        {
+            0 => (134, 192),
+            2 => (208, 296),
+            _ => (168, 240),
+        };
+    }
+
+    private void UpdateDensityButtons()
+    {
+        SizeSmallButton.Opacity = _gridDensity == 0 ? 1 : 0.55;
+        SizeMediumButton.Opacity = _gridDensity == 1 ? 1 : 0.55;
+        SizeLargeButton.Opacity = _gridDensity == 2 ? 1 : 0.55;
+    }
+
+    private void OnSizeSmall(object sender, RoutedEventArgs e)
+    {
+        _gridDensity = 0;
+        UpdateDensityButtons();
+        Present();
+    }
+
+    private void OnSizeMedium(object sender, RoutedEventArgs e)
+    {
+        _gridDensity = 1;
+        UpdateDensityButtons();
+        Present();
+    }
+
+    private void OnSizeLarge(object sender, RoutedEventArgs e)
+    {
+        _gridDensity = 2;
+        UpdateDensityButtons();
+        Present();
     }
 
     private void MarkViewButtons()
@@ -276,48 +539,432 @@ public sealed partial class LibraryPage : Page
         GridButton.Opacity = _hall ? 0.55 : 1;
     }
 
+    // ---- Smart Shelves ----
+
+    private void RebuildShelvesBar()
+    {
+        ShelvesBar.Children.Clear();
+
+        var playingCount = _all.Count(g => g.Record.PlayStatus == PlayStatus.Playing);
+        var unplayedCount = _all.Count(g => g.Record.PlayTimeSeconds == 0 && g.Record.LastPlayedAt is null);
+        var completedCount = _all.Count(g => g.Record.PlayStatus == PlayStatus.Completed);
+        var favCount = _all.Count(g => g.Record.IsFavorite);
+
+        AddShelfPill($"全部 ({_all.Count})", _activeBuiltIn == BuiltInShelf.All && _tagFilter is null, () =>
+        {
+            ClearShelfFilters();
+            ApplyFilter();
+        });
+        AddShelfPill($"正在玩 ({playingCount})", _activeBuiltIn == BuiltInShelf.Playing, () =>
+        {
+            ClearShelfFilters();
+            _activeBuiltIn = BuiltInShelf.Playing;
+            _statusFilter = PlayStatus.Playing;
+            ApplyFilter();
+        });
+        AddShelfPill($"吃灰未玩 ({unplayedCount})", _activeBuiltIn == BuiltInShelf.Unplayed, () =>
+        {
+            ClearShelfFilters();
+            _activeBuiltIn = BuiltInShelf.Unplayed;
+            _unplayedOnly = true;
+            ApplyFilter();
+        });
+        AddShelfPill($"已通关 ({completedCount})", _activeBuiltIn == BuiltInShelf.Completed, () =>
+        {
+            ClearShelfFilters();
+            _activeBuiltIn = BuiltInShelf.Completed;
+            _statusFilter = PlayStatus.Completed;
+            ApplyFilter();
+        });
+        AddShelfPill($"收藏 ({favCount})", _activeBuiltIn == BuiltInShelf.Favorites, () =>
+        {
+            ClearShelfFilters();
+            _activeBuiltIn = BuiltInShelf.Favorites;
+            _favoritesOnly = true;
+            ApplyFilter();
+        });
+
+        foreach (var shelf in _customShelves)
+        {
+            var captured = shelf;
+            var active = _activeBuiltIn == BuiltInShelf.Custom && _activeCustomShelfId == captured.Id;
+            var btn = AddShelfPill($"★ {captured.Name}", active, () => ApplyCustomShelf(captured));
+            var menu = new MenuFlyout();
+            menu.Items.Add(Item("删除此货架", "\uE74D", () =>
+            {
+                App.Library.DeleteSmartShelf(captured.Id);
+                _customShelves.RemoveAll(s => s.Id == captured.Id);
+                if (_activeCustomShelfId == captured.Id)
+                    ClearShelfFilters();
+                ApplyFilter();
+            }));
+            btn.ContextFlyout = menu;
+        }
+
+        if (!string.IsNullOrWhiteSpace(_tagFilter))
+        {
+            AddShelfPill($"标签: {_tagFilter}  ×", active: true, () =>
+            {
+                _tagFilter = null;
+                ApplyFilter();
+            });
+        }
+
+        if (HasCustomFilterActive)
+        {
+            var saveBtn = new Button
+            {
+                Content = "+ 存为智能货架",
+                Style = (Style)Application.Current.Resources["QuietButton"],
+                Padding = new Thickness(12, 5, 12, 5),
+                FontSize = 12,
+                Foreground = (Brush)Application.Current.Resources["GoldBrush"],
+            };
+            saveBtn.Click += async (_, _) => await SaveCurrentAsSmartShelfAsync();
+            ShelvesBar.Children.Add(saveBtn);
+        }
+    }
+
+    private Button AddShelfPill(string label, bool active, Action onClick)
+    {
+        var gold = (Brush)Application.Current.Resources["GoldBrush"];
+        var btn = new Button
+        {
+            Content = label,
+            Style = (Style)Application.Current.Resources["QuietButton"],
+            Padding = new Thickness(12, 5, 12, 5),
+            FontSize = 12,
+            CornerRadius = new CornerRadius(14),
+            Background = active ? gold : new SolidColorBrush(Color.FromArgb(255, 24, 29, 39)),
+            Foreground = active ? new SolidColorBrush(Color.FromArgb(255, 26, 18, 6)) : (Brush)Application.Current.Resources["InkBrush"],
+            BorderBrush = active ? gold : new SolidColorBrush(Color.FromArgb(255, 42, 48, 62)),
+        };
+        btn.Click += (_, _) => onClick();
+        ShelvesBar.Children.Add(btn);
+        return btn;
+    }
+
+    private void ClearShelfFilters()
+    {
+        _activeBuiltIn = BuiltInShelf.All;
+        _activeCustomShelfId = null;
+        _favoritesOnly = false;
+        _unplayedOnly = false;
+        _statusFilter = null;
+        _tagFilter = null;
+    }
+
+    private void ApplyCustomShelf(SmartShelfRecord shelf)
+    {
+        _suspend = true;
+        ClearShelfFilters();
+        _activeBuiltIn = BuiltInShelf.Custom;
+        _activeCustomShelfId = shelf.Id;
+        SearchBox.Text = shelf.Query ?? "";
+        _favoritesOnly = shelf.FavoritesOnly;
+        _unplayedOnly = shelf.UnplayedOnly;
+        _statusFilter = shelf.PlayStatus;
+        _tagFilter = shelf.Tag;
+        FilterPlatformBox.SelectedItem = Labels.PlatformFilters.FirstOrDefault(p => p.Platform == shelf.Platform) ?? Labels.PlatformFilters[0];
+        var genreItems = FilterGenreBox.ItemsSource as IEnumerable<GenreFilter>;
+        FilterGenreBox.SelectedItem = genreItems?.FirstOrDefault(g => g.Genre == shelf.Genre) ?? genreItems?.FirstOrDefault();
+        _suspend = false;
+        ApplyFilter();
+    }
+
+    private bool HasCustomFilterActive =>
+        _activeBuiltIn != BuiltInShelf.Custom && (
+            !string.IsNullOrWhiteSpace(SearchBox.Text)
+            || FilterPlatformBox.SelectedItem is PlatformFilter { Platform: not null }
+            || FilterGenreBox.SelectedItem is GenreFilter { Genre: not null }
+            || !string.IsNullOrWhiteSpace(_tagFilter)
+            || (_statusFilter is not null && _activeBuiltIn == BuiltInShelf.All));
+
+    private async Task SaveCurrentAsSmartShelfAsync()
+    {
+        var box = new TextBox { PlaceholderText = "例如：我的肉鸽短局" };
+        var dialog = new ContentDialog
+        {
+            Title = "保存为智能货架",
+            Content = box,
+            PrimaryButtonText = "保存",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = XamlRoot,
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+            return;
+        var name = box.Text.Trim();
+        if (name.Length == 0)
+            return;
+
+        var shelf = new SmartShelfRecord
+        {
+            Id = Guid.NewGuid(),
+            Name = name,
+            Query = string.IsNullOrWhiteSpace(SearchBox.Text) ? null : SearchBox.Text.Trim(),
+            Platform = (FilterPlatformBox.SelectedItem as PlatformFilter)?.Platform,
+            Genre = (FilterGenreBox.SelectedItem as GenreFilter)?.Genre,
+            PlayStatus = _statusFilter,
+            Tag = _tagFilter,
+            FavoritesOnly = _favoritesOnly,
+            UnplayedOnly = _unplayedOnly,
+            SortOrder = _customShelves.Count,
+        };
+        App.Library.SaveSmartShelf(shelf);
+        _customShelves.Add(shelf);
+        _activeBuiltIn = BuiltInShelf.Custom;
+        _activeCustomShelfId = shelf.Id;
+        RebuildShelvesBar();
+    }
+
+    // ---- Crossfade Backdrop & Dynamic Ambient Glow ----
+
     private void SetBackdrop(GameItemViewModel vm)
     {
         var source = vm.Hero ?? (vm.CoverStretch == Stretch.UniformToFill ? vm.Cover : null);
-        Backdrop.Source = source;
-        Backdrop.Opacity = source is null ? 0 : 0.42;
+        if (!ReferenceEquals(_currentBackdrop, source))
+        {
+            BackdropBack.Source = _currentBackdrop;
+            BackdropBack.Opacity = _currentBackdrop is null ? 0 : 0.44;
+            _currentBackdrop = source;
+
+            BackdropFront.Source = source;
+            BackdropFront.Opacity = 0;
+
+            var board = new Storyboard();
+            var duration = new Duration(TimeSpan.FromMilliseconds(320));
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+
+            var fadeOut = new DoubleAnimation { To = 0, Duration = duration, EasingFunction = ease };
+            Storyboard.SetTarget(fadeOut, BackdropBack);
+            Storyboard.SetTargetProperty(fadeOut, "Opacity");
+            board.Children.Add(fadeOut);
+
+            if (source is not null)
+            {
+                var fadeIn = new DoubleAnimation { From = 0, To = 0.44, Duration = duration, EasingFunction = ease };
+                Storyboard.SetTarget(fadeIn, BackdropFront);
+                Storyboard.SetTargetProperty(fadeIn, "Opacity");
+                board.Children.Add(fadeIn);
+            }
+
+            board.Begin();
+        }
+
+        UpdateAmbientColor(vm.Record.HeroPath ?? vm.Record.CoverPath);
+    }
+
+    private void UpdateAmbientColor(string? imagePath)
+    {
+        _accentCts?.Cancel();
+        _accentCts = new CancellationTokenSource();
+        var token = _accentCts.Token;
+
+        _ = Task.Run(async () =>
+        {
+            var color = await AccentColorExtractor.ExtractAsync(imagePath);
+            if (token.IsCancellationRequested)
+                return;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!token.IsCancellationRequested)
+                    AmbientGlowStop.Color = color;
+            });
+        }, token);
     }
 
     private void ShowHero(GameItemViewModel vm)
     {
-        foreach (var item in _all)
-            item.IsSelected = ReferenceEquals(item, vm);
-        _suspend = true;
-        HeroTitle.Text = vm.Title;
+        CloseHeroNoteEditor();
+
+        // Official Steam Logo vs Fallback Text Title
+        if (vm.HasLogo)
+        {
+            HeroLogo.Source = vm.Logo;
+            HeroLogo.Visibility = Visibility.Visible;
+            HeroTitle.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            HeroLogo.Source = null;
+            HeroLogo.Visibility = Visibility.Collapsed;
+            HeroTitle.Text = vm.Title;
+            HeroTitle.Visibility = Visibility.Visible;
+        }
+
         HeroMeta.Text = vm.HeroSubtitle;
-        FavoriteButton.Content = vm.Record.IsFavorite ? "已收藏" : "收藏";
+        FavoriteButton.Content = vm.Record.IsFavorite ? "★ 已收藏" : "☆ 收藏";
+        StatusQuickButton.Content = vm.Record.PlayStatus == PlayStatus.None
+            ? "状态：未标记"
+            : $"状态：{Labels.PlayStatusName(vm.Record.PlayStatus)}";
         PaintLaunch(vm);
         MoreLaunchButton.Visibility = vm.MoreLaunchVisibility;
         HeroSummary.Text = vm.Summary ?? "";
         HeroSummary.Visibility = vm.SummaryVisibility;
+        RebuildHeroBadges(vm);
+        PaintHeroNote(vm);
         SetBackdrop(vm);
-        GameGenreBox.SelectedItem = Labels.AllGenres.First(option => option.Genre == vm.Record.Genre);
-        ProfileBox.ItemsSource = null;
-        ProfileBox.ItemsSource = vm.Record.Profiles;
-        ProfileBox.SelectedItem = vm.Record.Profiles.FirstOrDefault(profile => profile.IsDefault) ?? vm.Record.Profiles.FirstOrDefault();
-        _suspend = false;
-        LoadProfileFields();
         Fade();
+    }
+
+    private void RebuildHeroBadges(GameItemViewModel vm)
+    {
+        HeroBadgesPanel.Children.Clear();
+        if (vm.Record.PlayStatus != PlayStatus.None)
+        {
+            var color = Labels.PlayStatusColor(vm.Record.PlayStatus);
+            var pill = new Border
+            {
+                Background = new SolidColorBrush(Color.FromArgb(46, color.R, color.G, color.B)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(140, color.R, color.G, color.B)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(10, 3, 10, 3),
+                Child = new TextBlock
+                {
+                    Text = Labels.PlayStatusName(vm.Record.PlayStatus),
+                    FontSize = 12,
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    Foreground = new SolidColorBrush(color),
+                },
+            };
+            HeroBadgesPanel.Children.Add(pill);
+        }
+
+        foreach (var tag in vm.Record.Tags)
+        {
+            var captured = tag;
+            var tagBtn = new Button
+            {
+                Content = $"# {captured}",
+                Padding = new Thickness(9, 2, 9, 2),
+                FontSize = 12,
+                CornerRadius = new CornerRadius(12),
+                Background = new SolidColorBrush(Color.FromArgb(180, 24, 29, 39)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(255, 46, 52, 66)),
+                BorderThickness = new Thickness(1),
+                Foreground = (Brush)Application.Current.Resources["InkBrush"],
+            };
+            HandCursor.Apply(tagBtn);
+            tagBtn.Click += (_, _) =>
+            {
+                _tagFilter = captured;
+                ApplyFilter();
+            };
+            HeroBadgesPanel.Children.Add(tagBtn);
+        }
+
+        HeroBadgesPanel.Visibility = HeroBadgesPanel.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void PaintHeroNote(GameItemViewModel vm)
+    {
+        if (vm.HasProgressNote)
+        {
+            HeroNoteText.Text = $"上次进度：{vm.ProgressNote}";
+            HeroNoteText.Foreground = (Brush)Application.Current.Resources["InkBrush"];
+        }
+        else
+        {
+            HeroNoteText.Text = "+ 记一句上次玩到哪了…";
+            HeroNoteText.Foreground = (Brush)Application.Current.Resources["MuteBrush"];
+        }
+    }
+
+    private void OnBeginEditHeroNote(object sender, RoutedEventArgs e)
+    {
+        if (Current is null)
+            return;
+        HeroNoteBox.Text = Current.ProgressNote ?? "";
+        HeroNoteButton.Visibility = Visibility.Collapsed;
+        HeroNoteEditor.Visibility = Visibility.Visible;
+        HeroNoteBox.Focus(FocusState.Keyboard);
+        HeroNoteBox.SelectionStart = HeroNoteBox.Text.Length;
+    }
+
+    private void OnHeroNoteKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Enter)
+        {
+            SaveHeroNote();
+            e.Handled = true;
+        }
+        else if (e.Key == VirtualKey.Escape)
+        {
+            CloseHeroNoteEditor();
+            e.Handled = true;
+        }
+    }
+
+    private void OnSaveHeroNote(object sender, RoutedEventArgs e) => SaveHeroNote();
+
+    private void OnCancelHeroNote(object sender, RoutedEventArgs e) => CloseHeroNoteEditor();
+
+    private void SaveHeroNote()
+    {
+        if (Current is null)
+            return;
+        var note = HeroNoteBox.Text.Trim();
+        App.Library.UpdateProgressNote(Current.Record.Id, note.Length == 0 ? null : note);
+        var fresh = App.Library.Get(Current.Record.Id);
+        if (fresh is not null)
+            Current.Refresh(fresh);
+        PaintHeroNote(Current);
+        if (DetailPane.Visibility == Visibility.Visible)
+            DetailNoteBox.Text = Current.ProgressNote ?? "";
+        CloseHeroNoteEditor();
+    }
+
+    private void CloseHeroNoteEditor()
+    {
+        HeroNoteEditor.Visibility = Visibility.Collapsed;
+        HeroNoteButton.Visibility = Visibility.Visible;
+    }
+
+    private void OnPickHeroStatus(object sender, RoutedEventArgs e)
+    {
+        if (Current is null)
+            return;
+        var menu = new MenuFlyout();
+        foreach (var opt in Labels.AllPlayStatuses)
+        {
+            var status = opt.Status;
+            var check = Current.Record.PlayStatus == status ? "✓  " : "";
+            menu.Items.Add(Item($"{check}{opt.Name}", "\uE73E", () => SetPlayStatus(Current, status)));
+        }
+
+        menu.ShowAt(StatusQuickButton);
+    }
+
+    private void SetPlayStatus(GameItemViewModel vm, PlayStatus status)
+    {
+        App.Library.UpdatePlayStatus(vm.Record.Id, status);
+        var fresh = App.Library.Get(vm.Record.Id);
+        if (fresh is not null)
+            vm.Refresh(fresh);
+        RebuildShelvesBar();
+        if (_statusFilter is { } filtered && status != filtered)
+            ApplyFilter();
+        else if (ReferenceEquals(Current, vm))
+            ShowHero(vm);
+        if (DetailPane.Visibility == Visibility.Visible && ReferenceEquals(Current, vm))
+            PopulateDetail(vm);
     }
 
     private void Fade()
     {
         HeroPanel.Opacity = 0.45;
-        var animation = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation
+        var animation = new DoubleAnimation
         {
             From = 0.45,
             To = 1,
             Duration = new Duration(TimeSpan.FromMilliseconds(220)),
-            EasingFunction = new Microsoft.UI.Xaml.Media.Animation.CubicEase { EasingMode = Microsoft.UI.Xaml.Media.Animation.EasingMode.EaseOut },
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
         };
-        Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(animation, HeroPanel);
-        Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(animation, "Opacity");
-        var board = new Microsoft.UI.Xaml.Media.Animation.Storyboard();
+        Storyboard.SetTarget(animation, HeroPanel);
+        Storyboard.SetTargetProperty(animation, "Opacity");
+        var board = new Storyboard();
         board.Children.Add(animation);
         board.Begin();
     }
@@ -326,8 +973,8 @@ public sealed partial class LibraryPage : Page
     {
         if (_suspend)
             return;
-        if (Current is GameItemViewModel vm)
-            ShowHero(vm);
+        if (Filmstrip.SelectedItem is GameItemViewModel vm)
+            SelectGame(vm, scrollFilmstrip: false);
     }
 
     private void OnSearchChanged(object sender, TextChangedEventArgs e) => ApplyFilter();
@@ -339,15 +986,11 @@ public sealed partial class LibraryPage : Page
         ApplyFilter();
     }
 
-    private void OnFavoritesFilter(object sender, RoutedEventArgs e)
-    {
-        _favoritesOnly = !_favoritesOnly;
-        FavoriteFilterButton.Opacity = _favoritesOnly ? 1 : 0.55;
-        ApplyFilter();
-    }
-
     private bool CanReorder =>
         !_favoritesOnly
+        && !_unplayedOnly
+        && _statusFilter is null
+        && string.IsNullOrWhiteSpace(_tagFilter)
         && string.IsNullOrWhiteSpace(SearchBox.Text)
         && FilterPlatformBox.SelectedItem is PlatformFilter { Platform: null }
         && FilterGenreBox.SelectedItem is GenreFilter { Genre: null };
@@ -385,6 +1028,15 @@ public sealed partial class LibraryPage : Page
             Open(vm);
     }
 
+    private void OnContinueDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: GameItemViewModel vm } && vm.CanPlay)
+        {
+            _ = PlayOrLocate(vm);
+            e.Handled = true;
+        }
+    }
+
     private void OnActivity(object? sender, LaunchActivity activity)
     {
         DispatcherQueue.TryEnqueue(() =>
@@ -398,6 +1050,8 @@ public sealed partial class LibraryPage : Page
             vm.State = activity.State;
             if (ReferenceEquals(Current, vm))
                 ShowHero(vm);
+            if (DetailPane.Visibility == Visibility.Visible && ReferenceEquals(Current, vm))
+                RefreshBackupsList(vm);
             RebuildContinue();
         });
     }
@@ -446,18 +1100,35 @@ public sealed partial class LibraryPage : Page
         _suspend = false;
     }
 
+    // ---- Context Menu ----
+
     public void ShowGameMenu(GameItemViewModel vm, FrameworkElement anchor)
     {
         var menu = new MenuFlyout();
         menu.Items.Add(Item(vm.LaunchLabel, "\uE768", () => _ = PrimaryAction(vm)));
-        menu.Items.Add(Item("详情", "\uE70F", () => OpenDetail(vm)));
+        menu.Items.Add(Item("详情与设置", "\uE70F", () => OpenDetail(vm)));
+        menu.Items.Add(StatusSubMenu(vm));
         menu.Items.Add(Item("重命名", "\uE8AC", () => _ = RenameGame(vm)));
         menu.Items.Add(FolderMenu(vm));
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(Item("打开游戏目录", "\uE838", () => _ = OpenFolder(vm)));
+        menu.Items.Add(Item("在 PCGamingWiki 查找", "\uE774", () => OpenPcGamingWiki(vm)));
         menu.Items.Add(Item("隐藏", "\uE7E8", () => _ = HideGame(vm)));
         menu.Items.Add(Item("移除", "\uE74D", () => _ = RemoveGame(vm)));
         menu.ShowAt(anchor);
+    }
+
+    private MenuFlyoutSubItem StatusSubMenu(GameItemViewModel vm)
+    {
+        var sub = new MenuFlyoutSubItem { Text = "标记状态" };
+        foreach (var opt in Labels.AllPlayStatuses)
+        {
+            var status = opt.Status;
+            var label = vm.Record.PlayStatus == status ? $"✓  {opt.Name}" : opt.Name;
+            sub.Items.Add(Item(label, "\uE73E", () => SetPlayStatus(vm, status)));
+        }
+
+        return sub;
     }
 
     private void OnHeroRightTapped(object sender, RightTappedRoutedEventArgs e)
@@ -567,6 +1238,15 @@ public sealed partial class LibraryPage : Page
         });
     }
 
+    private static void OpenPcGamingWiki(GameItemViewModel vm)
+    {
+        var query = Uri.EscapeDataString(vm.Title);
+        var url = !string.IsNullOrWhiteSpace(vm.Record.PlatformAppId) && vm.Record.Platform == GamePlatform.Steam
+            ? $"https://www.pcgamingwiki.com/api/appid.php?appid={Uri.EscapeDataString(vm.Record.PlatformAppId)}"
+            : $"https://www.pcgamingwiki.com/w/index.php?search={query}";
+        Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
+    }
+
     private void RefreshGame(GameItemViewModel vm)
     {
         var fresh = App.Library.Get(vm.Record.Id);
@@ -575,7 +1255,11 @@ public sealed partial class LibraryPage : Page
         vm.Refresh(fresh);
         ApplyFilter();
         if (ReferenceEquals(Current, vm))
+        {
             ShowHero(vm);
+            if (DetailPane.Visibility == Visibility.Visible)
+                PopulateDetail(vm);
+        }
     }
 
     private static MenuFlyoutItem Item(string text, string glyph, Action action)
@@ -602,8 +1286,7 @@ public sealed partial class LibraryPage : Page
     {
         _hall = true;
         Present();
-        Filmstrip.SelectedItem = vm;
-        Filmstrip.ScrollIntoView(vm);
+        SelectGame(vm, scrollFilmstrip: true);
     }
 
     public void Reveal(Guid id, string? problem = null)
@@ -620,16 +1303,21 @@ public sealed partial class LibraryPage : Page
         _reveal = null;
         var vm = _all.FirstOrDefault(item => item.Record.Id == reveal.Id);
         if (vm is null)
-            return;
+        {
+            Reload();
+            vm = _all.FirstOrDefault(item => item.Record.Id == reveal.Id);
+            if (vm is null)
+                return;
+        }
+
         if (!_shown.Contains(vm))
         {
             _suspend = true;
             SearchBox.Text = "";
             FilterPlatformBox.SelectedIndex = 0;
             FilterGenreBox.SelectedIndex = 0;
+            ClearShelfFilters();
             _suspend = false;
-            _favoritesOnly = false;
-            FavoriteFilterButton.Opacity = 0.55;
             ApplyFilter();
         }
 
@@ -703,6 +1391,12 @@ public sealed partial class LibraryPage : Page
             await PrimaryAction(Current);
     }
 
+    private async void OnDetailPlay(object sender, RoutedEventArgs e)
+    {
+        if (Current is not null)
+            await PrimaryAction(Current);
+    }
+
     private void OnChooseProfile(object sender, RoutedEventArgs e)
     {
         if (Current is null || Current.IsRunning)
@@ -718,6 +1412,8 @@ public sealed partial class LibraryPage : Page
         flyout.ShowAt(MoreLaunchButton);
     }
 
+    // ---- Detail Drawer & Tabs ----
+
     private void OnToggleDetail(object sender, RoutedEventArgs e)
     {
         if (DetailPane.Visibility == Visibility.Visible)
@@ -732,10 +1428,790 @@ public sealed partial class LibraryPage : Page
 
     private void OpenDetail(GameItemViewModel vm)
     {
-        Open(vm);
+        SelectGame(vm, scrollFilmstrip: _hall);
         DetailPane.Visibility = Visibility.Visible;
-        LoadProfileFields();
+        PopulateDetail(vm);
     }
+
+    private void OnSelectOverviewTab(object sender, RoutedEventArgs e) => SelectDetailTab(0);
+    private void OnSelectLaunchTab(object sender, RoutedEventArgs e) => SelectDetailTab(1);
+    private void OnSelectSaveArtTab(object sender, RoutedEventArgs e) => SelectDetailTab(2);
+
+    private void SelectDetailTab(int index)
+    {
+        _detailTab = index;
+        OverviewTabPanel.Visibility = index == 0 ? Visibility.Visible : Visibility.Collapsed;
+        LaunchTabPanel.Visibility = index == 1 ? Visibility.Visible : Visibility.Collapsed;
+        SaveArtTabPanel.Visibility = index == 2 ? Visibility.Visible : Visibility.Collapsed;
+
+        TabOverviewBtn.Opacity = index == 0 ? 1 : 0.55;
+        TabLaunchBtn.Opacity = index == 1 ? 1 : 0.55;
+        TabSaveArtBtn.Opacity = index == 2 ? 1 : 0.55;
+
+        if (index == 2 && Current is not null)
+            RefreshBackupsList(Current);
+    }
+
+    private void PopulateDetail(GameItemViewModel vm)
+    {
+        _suspend = true;
+        DetailTitleText.Text = vm.Title;
+        DetailSubText.Text = $"{vm.PlatformLabel} · {Labels.PlayTime(vm.Record.PlayTimeSeconds)}";
+        DetailStatusBox.SelectedItem = Labels.AllPlayStatuses.First(o => o.Status == vm.Record.PlayStatus);
+        GameGenreBox.SelectedItem = Labels.AllGenres.First(o => o.Genre == vm.Record.Genre);
+        DetailNoteBox.Text = vm.Record.ProgressNote ?? "";
+        SavePathBox.Text = vm.Record.SavePath ?? "";
+        AutoBackupBox.IsChecked = vm.Record.AutoBackupSaves;
+        LockMetadataBox.IsChecked = vm.Record.MetadataLocked;
+
+        ProfileBox.ItemsSource = null;
+        ProfileBox.ItemsSource = vm.Record.Profiles;
+        ProfileBox.SelectedItem = vm.Record.Profiles.FirstOrDefault(profile => profile.IsDefault) ?? vm.Record.Profiles.FirstOrDefault();
+        _suspend = false;
+
+        LoadProfileFields();
+        RebuildDetailTags(vm);
+        RefreshBackupsList(vm);
+        SaveStatusText.Visibility = Visibility.Collapsed;
+        ArtStatusText.Visibility = Visibility.Collapsed;
+    }
+
+    private void OnDetailStatusChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suspend || Current is null || DetailStatusBox.SelectedItem is not PlayStatusOption opt)
+            return;
+        if (opt.Status == Current.Record.PlayStatus)
+            return;
+        SetPlayStatus(Current, opt.Status);
+    }
+
+    private void OnDetailNoteKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Enter)
+        {
+            SaveDetailNote();
+            e.Handled = true;
+        }
+    }
+
+    private void OnDetailNoteLostFocus(object sender, RoutedEventArgs e) => SaveDetailNote();
+
+    private void SaveDetailNote()
+    {
+        if (_suspend || Current is null)
+            return;
+        var note = DetailNoteBox.Text.Trim();
+        var currentNote = Current.Record.ProgressNote ?? "";
+        if (note == currentNote)
+            return;
+        App.Library.UpdateProgressNote(Current.Record.Id, note.Length == 0 ? null : note);
+        var fresh = App.Library.Get(Current.Record.Id);
+        if (fresh is not null)
+            Current.Refresh(fresh);
+        PaintHeroNote(Current);
+    }
+
+    // ---- Tags Management ----
+
+    private void BuildSuggestedTags()
+    {
+        var panel = new StackPanel { Spacing = 6 };
+        StackPanel? row = null;
+        for (var i = 0; i < Labels.SuggestedTags.Count; i++)
+        {
+            if (i % 5 == 0)
+            {
+                row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+                panel.Children.Add(row);
+            }
+
+            var tag = Labels.SuggestedTags[i];
+            var btn = new Button
+            {
+                Content = $"+ {tag}",
+                FontSize = 11,
+                Padding = new Thickness(8, 3, 8, 3),
+                CornerRadius = new CornerRadius(10),
+                Background = new SolidColorBrush(Color.FromArgb(255, 24, 29, 39)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(255, 42, 48, 62)),
+                BorderThickness = new Thickness(1),
+                Foreground = (Brush)Application.Current.Resources["MuteBrush"],
+            };
+            HandCursor.Apply(btn);
+            btn.Click += (_, _) => AddTagToCurrent(tag);
+            row!.Children.Add(btn);
+        }
+
+        SuggestedTagsWrap.Children.Clear();
+        SuggestedTagsWrap.Children.Add(panel);
+    }
+
+    private void RebuildDetailTags(GameItemViewModel vm)
+    {
+        var container = new StackPanel { Spacing = 6 };
+        if (vm.Record.Tags.Count == 0)
+        {
+            container.Children.Add(new TextBlock
+            {
+                Text = "还没有标签，可以在下方添加。",
+                FontSize = 12,
+                Foreground = (Brush)Application.Current.Resources["MuteBrush"],
+            });
+        }
+        else
+        {
+            StackPanel? row = null;
+            for (var i = 0; i < vm.Record.Tags.Count; i++)
+            {
+                if (i % 3 == 0)
+                {
+                    row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+                    container.Children.Add(row);
+                }
+
+                var tag = vm.Record.Tags[i];
+                var chip = new Button
+                {
+                    Content = $"# {tag}  ×",
+                    FontSize = 12,
+                    Padding = new Thickness(10, 4, 10, 4),
+                    CornerRadius = new CornerRadius(12),
+                    Background = new SolidColorBrush(Color.FromArgb(40, 231, 177, 90)),
+                    BorderBrush = new SolidColorBrush(Color.FromArgb(140, 231, 177, 90)),
+                    BorderThickness = new Thickness(1),
+                    Foreground = (Brush)Application.Current.Resources["GoldBrush"],
+                };
+                HandCursor.Apply(chip);
+                chip.Click += (_, _) => RemoveTagFromCurrent(tag);
+                row!.Children.Add(chip);
+            }
+        }
+
+        DetailTagsHost.Child = container;
+    }
+
+    private void OnNewTagKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Enter)
+        {
+            AddTagFromBox();
+            e.Handled = true;
+        }
+    }
+
+    private void OnAddTagClick(object sender, RoutedEventArgs e) => AddTagFromBox();
+
+    private void AddTagFromBox()
+    {
+        var raw = NewTagBox.Text.Trim();
+        if (raw.Length == 0)
+            return;
+        NewTagBox.Text = "";
+        AddTagToCurrent(raw);
+    }
+
+    private void AddTagToCurrent(string tag)
+    {
+        if (Current is null)
+            return;
+        var next = Current.Record.Tags.ToList();
+        if (next.Any(t => t.Equals(tag, StringComparison.OrdinalIgnoreCase)))
+            return;
+        next.Add(tag);
+        App.Library.UpdateTags(Current.Record.Id, next);
+        var fresh = App.Library.Get(Current.Record.Id);
+        if (fresh is not null)
+            Current.Refresh(fresh);
+        RebuildDetailTags(Current);
+        RebuildHeroBadges(Current);
+    }
+
+    private void RemoveTagFromCurrent(string tag)
+    {
+        if (Current is null)
+            return;
+        var next = Current.Record.Tags.Where(t => !t.Equals(tag, StringComparison.OrdinalIgnoreCase)).ToList();
+        App.Library.UpdateTags(Current.Record.Id, next);
+        var fresh = App.Library.Get(Current.Record.Id);
+        if (fresh is not null)
+            Current.Refresh(fresh);
+        RebuildDetailTags(Current);
+        RebuildHeroBadges(Current);
+    }
+
+    private void OnOpenPcGamingWiki(object sender, RoutedEventArgs e)
+    {
+        if (Current is not null)
+            OpenPcGamingWiki(Current);
+    }
+
+    private async void OnOpenSaveFolder(object sender, RoutedEventArgs e)
+    {
+        if (Current is null)
+            return;
+        var path = Current.Record.SavePath;
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            SelectDetailTab(2);
+            SaveStatusText.Text = "请先在这里指定本地存档目录或文件。";
+            SaveStatusText.Visibility = Visibility.Visible;
+            return;
+        }
+
+        var dir = Directory.Exists(path) ? path : Path.GetDirectoryName(path);
+        if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir))
+        {
+            await Alert("设置的存档目录不存在。");
+            return;
+        }
+
+        Process.Start(new ProcessStartInfo { FileName = "explorer.exe", Arguments = $"\"{dir}\"", UseShellExecute = true });
+    }
+
+    private async void OnRenameFromDetail(object sender, RoutedEventArgs e)
+    {
+        if (Current is not null)
+            await RenameGame(Current);
+    }
+
+    // ---- Save Backup Time Machine ----
+
+    private async void OnBrowseSaveFolder(object sender, RoutedEventArgs e)
+    {
+        var picker = new FolderPicker();
+        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(App.Window));
+        picker.FileTypeFilter.Add("*");
+        var folder = await picker.PickSingleFolderAsync();
+        if (folder is null)
+            return;
+        SavePathBox.Text = folder.Path;
+        SaveCurrentBackupConfig("已保存存档目录。");
+    }
+
+    private async void OnBrowseSaveFile(object sender, RoutedEventArgs e)
+    {
+        var picker = new FileOpenPicker();
+        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(App.Window));
+        picker.FileTypeFilter.Add("*");
+        var file = await picker.PickSingleFileAsync();
+        if (file is null)
+            return;
+        SavePathBox.Text = file.Path;
+        SaveCurrentBackupConfig("已保存存档文件路径。");
+    }
+
+    private void OnSaveBackupConfig(object sender, RoutedEventArgs e) => SaveCurrentBackupConfig("已更新存档路径配置。");
+
+    private void OnAutoBackupToggled(object sender, RoutedEventArgs e) => SaveCurrentBackupConfig(AutoBackupBox.IsChecked == true ? "已开启退出自动备份。" : "已关闭退出自动备份。");
+
+    private void SaveCurrentBackupConfig(string message)
+    {
+        if (_suspend || Current is null)
+            return;
+        var path = SavePathBox.Text.Trim();
+        var auto = AutoBackupBox.IsChecked == true;
+        App.Library.UpdateSaveConfig(Current.Record.Id, path.Length == 0 ? null : path, auto);
+        var fresh = App.Library.Get(Current.Record.Id);
+        if (fresh is not null)
+            Current.Refresh(fresh);
+        SaveStatusText.Text = message;
+        SaveStatusText.Visibility = Visibility.Visible;
+    }
+
+    private async void OnBackupNow(object sender, RoutedEventArgs e)
+    {
+        if (Current is null)
+            return;
+        SaveCurrentBackupConfig("");
+        var noteBox = new TextBox { PlaceholderText = "可选备注，例如：打 Boss 前" };
+        var dialog = new ContentDialog
+        {
+            Title = "立即备份存档",
+            Content = noteBox,
+            PrimaryButtonText = "开始备份",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = XamlRoot,
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+            return;
+
+        try
+        {
+            var info = App.Saves.Backup(Current.Record, noteBox.Text);
+            SaveStatusText.Text = $"已备份：{info.CreatedAt:MM-dd HH:mm}（{Labels.FormatBytes(info.SizeBytes)}）";
+            SaveStatusText.Visibility = Visibility.Visible;
+            RefreshBackupsList(Current);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            await Alert(ex.Message);
+        }
+    }
+
+    private void OnOpenBackupsDir(object sender, RoutedEventArgs e)
+    {
+        if (Current is null)
+            return;
+        var dir = App.Saves.GameBackupDirectory(Current.Record.Id);
+        Directory.CreateDirectory(dir);
+        Process.Start(new ProcessStartInfo { FileName = "explorer.exe", Arguments = $"\"{dir}\"", UseShellExecute = true });
+    }
+
+    private void RefreshBackupsList(GameItemViewModel vm)
+    {
+        BackupsListPanel.Children.Clear();
+        var backups = App.Saves.ListBackups(vm.Record.Id);
+        if (backups.Count == 0)
+        {
+            BackupsListPanel.Children.Add(new TextBlock
+            {
+                Text = "暂无历史备份。",
+                FontSize = 12,
+                Foreground = (Brush)Application.Current.Resources["MuteBrush"],
+            });
+            return;
+        }
+
+        foreach (var backup in backups.Take(8))
+        {
+            var captured = backup;
+            var row = new Grid { ColumnSpacing = 8 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var labelStack = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+            labelStack.Children.Add(new TextBlock
+            {
+                Text = string.IsNullOrWhiteSpace(captured.Note)
+                    ? captured.CreatedAt.ToString("yyyy-MM-dd HH:mm")
+                    : $"{captured.CreatedAt:MM-dd HH:mm} · {captured.Note}",
+                FontSize = 12,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+            labelStack.Children.Add(new TextBlock
+            {
+                Text = Labels.FormatBytes(captured.SizeBytes),
+                FontSize = 11,
+                Foreground = (Brush)Application.Current.Resources["MuteBrush"],
+            });
+            Grid.SetColumn(labelStack, 0);
+            row.Children.Add(labelStack);
+
+            var restoreBtn = new Button
+            {
+                Content = "还原",
+                Style = (Style)Application.Current.Resources["QuietButton"],
+                Padding = new Thickness(9, 4, 9, 4),
+                FontSize = 11,
+            };
+            restoreBtn.Click += async (_, _) => await RestoreBackupAsync(vm, captured);
+            Grid.SetColumn(restoreBtn, 1);
+            row.Children.Add(restoreBtn);
+
+            var deleteBtn = new Button
+            {
+                Content = "删",
+                Style = (Style)Application.Current.Resources["QuietButton"],
+                Padding = new Thickness(8, 4, 8, 4),
+                FontSize = 11,
+            };
+            deleteBtn.Click += (_, _) =>
+            {
+                App.Saves.DeleteBackup(captured.FilePath);
+                RefreshBackupsList(vm);
+            };
+            Grid.SetColumn(deleteBtn, 2);
+            row.Children.Add(deleteBtn);
+
+            BackupsListPanel.Children.Add(new Border
+            {
+                Background = new SolidColorBrush(Color.FromArgb(255, 20, 24, 32)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(255, 36, 40, 51)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(10, 6, 10, 6),
+                Child = row,
+            });
+        }
+    }
+
+    private async Task RestoreBackupAsync(GameItemViewModel vm, SaveBackupInfo backup)
+    {
+        var dialog = new ContentDialog
+        {
+            Title = "还原本地存档",
+            Content = $"确定将存档回滚到 {backup.CreatedAt:yyyy-MM-dd HH:mm}？还原前会自动为当前存档拍一份安全快照。",
+            PrimaryButtonText = "确认还原",
+            CloseButtonText = "取消",
+            XamlRoot = XamlRoot,
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+            return;
+
+        try
+        {
+            App.Saves.Restore(vm.Record, backup.FilePath);
+            SaveStatusText.Text = "还原成功（已保留还原前安全快照）。";
+            SaveStatusText.Visibility = Visibility.Visible;
+            RefreshBackupsList(vm);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            await Alert(ex.Message);
+        }
+    }
+
+    // ---- Custom Artwork & Steam Metadata Rematch ----
+
+    private async void OnPickCover(object sender, RoutedEventArgs e) => await PickArtworkAsync("cover");
+    private async void OnPickHero(object sender, RoutedEventArgs e) => await PickArtworkAsync("hero");
+    private async void OnPickLogo(object sender, RoutedEventArgs e) => await PickArtworkAsync("logo");
+
+    private async Task PickArtworkAsync(string slot)
+    {
+        if (Current is null)
+            return;
+        var picker = new FileOpenPicker();
+        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(App.Window));
+        picker.FileTypeFilter.Add(".png");
+        picker.FileTypeFilter.Add(".jpg");
+        picker.FileTypeFilter.Add(".jpeg");
+        picker.FileTypeFilter.Add(".webp");
+        var file = await picker.PickSingleFileAsync();
+        if (file is null)
+            return;
+
+        var cached = App.Metadata.ImportLocalArtwork(Current.Record.Id, file.Path, slot);
+        ApplyCustomArtSlot(Current, slot, cached);
+    }
+
+    private async void OnPasteCover(object sender, RoutedEventArgs e) => await PasteArtworkAsync("cover");
+    private async void OnPasteHero(object sender, RoutedEventArgs e) => await PasteArtworkAsync("hero");
+
+    private async Task PasteArtworkAsync(string slot)
+    {
+        if (Current is null)
+            return;
+
+        try
+        {
+            var content = Clipboard.GetContent();
+            if (!content.Contains(StandardDataFormats.Bitmap))
+            {
+                ArtStatusText.Text = "剪贴板里当前没有图片，请先复制一张图片。";
+                ArtStatusText.Visibility = Visibility.Visible;
+                return;
+            }
+
+            var bmpRef = await content.GetBitmapAsync();
+            using var input = await bmpRef.OpenReadAsync();
+            var decoder = await BitmapDecoder.CreateAsync(input);
+            var pixelData = await decoder.GetPixelDataAsync();
+            var bytes = pixelData.DetachPixelData();
+
+            using var outStream = new InMemoryRandomAccessStream();
+            var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, outStream);
+            encoder.SetPixelData(
+                decoder.BitmapPixelFormat,
+                decoder.BitmapAlphaMode,
+                decoder.PixelWidth,
+                decoder.PixelHeight,
+                decoder.DpiX,
+                decoder.DpiY,
+                bytes);
+            await encoder.FlushAsync();
+
+            var buffer = new byte[outStream.Size];
+            outStream.Seek(0);
+            await outStream.ReadAsync(buffer.AsBuffer(), (uint)buffer.Length, InputStreamOptions.None);
+
+            var cached = App.Metadata.ImportArtworkBytes(Current.Record.Id, buffer, ".png", slot);
+            ApplyCustomArtSlot(Current, slot, cached);
+        }
+        catch (Exception ex)
+        {
+            ArtStatusText.Text = $"粘贴图片失败：{ex.Message}";
+            ArtStatusText.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void ApplyCustomArtSlot(GameItemViewModel vm, string slot, string cachedPath)
+    {
+        switch (slot)
+        {
+            case "cover":
+                App.Library.UpdateCustomArtwork(vm.Record.Id, coverPath: cachedPath, setCover: true);
+                break;
+            case "hero":
+                App.Library.UpdateCustomArtwork(vm.Record.Id, heroPath: cachedPath, setHero: true);
+                break;
+            case "logo":
+                App.Library.UpdateCustomArtwork(vm.Record.Id, logoPath: cachedPath, setLogo: true);
+                break;
+        }
+
+        // Automatically lock metadata so custom artwork won't be overwritten.
+        App.Library.UpdateMetadataLock(vm.Record.Id, true);
+        var fresh = App.Library.Get(vm.Record.Id);
+        if (fresh is not null)
+            vm.Refresh(fresh);
+        LockMetadataBox.IsChecked = true;
+        ShowHero(vm);
+        ArtStatusText.Text = "外观已更新，并已自动锁定元数据。";
+        ArtStatusText.Visibility = Visibility.Visible;
+    }
+
+    private void OnLockMetadataToggled(object sender, RoutedEventArgs e)
+    {
+        if (_suspend || Current is null)
+            return;
+        var locked = LockMetadataBox.IsChecked == true;
+        App.Library.UpdateMetadataLock(Current.Record.Id, locked);
+        var fresh = App.Library.Get(Current.Record.Id);
+        if (fresh is not null)
+            Current.Refresh(fresh);
+        ArtStatusText.Text = locked ? "已锁定：自动补全将不再覆盖此游戏。" : "已解锁：允许自动补全缺失封面。";
+        ArtStatusText.Visibility = Visibility.Visible;
+    }
+
+    private async void OnRematchSteam(object sender, RoutedEventArgs e)
+    {
+        if (Current is null)
+            return;
+        var vm = Current;
+
+        var searchBox = new TextBox { Text = vm.Title, PlaceholderText = "输入中文或英文游戏名搜索 Steam…" };
+        var searchBtn = new Button { Content = "搜索", Style = (Style)Application.Current.Resources["PrimaryButton"] };
+        var statusLine = new TextBlock { Text = "输入关键词后点击搜索。", FontSize = 12, Foreground = (Brush)Application.Current.Resources["MuteBrush"] };
+        var list = new ListView { Height = 260, SelectionMode = ListViewSelectionMode.Single };
+
+        var topRow = new Grid { ColumnSpacing = 8 };
+        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(searchBox, 0);
+        Grid.SetColumn(searchBtn, 1);
+        topRow.Children.Add(searchBox);
+        topRow.Children.Add(searchBtn);
+
+        var body = new StackPanel { Spacing = 10, Width = 440 };
+        body.Children.Add(topRow);
+        body.Children.Add(statusLine);
+        body.Children.Add(list);
+
+        List<SteamCandidate> candidates = [];
+        async Task DoSearch()
+        {
+            statusLine.Text = "正在搜索 Steam 商店…";
+            list.Items.Clear();
+            candidates = (await App.Metadata.SearchCandidatesAsync(searchBox.Text, CancellationToken.None)).ToList();
+            if (candidates.Count == 0)
+            {
+                statusLine.Text = "没有找到匹配项，试试英文原名。";
+                return;
+            }
+
+            statusLine.Text = $"找到 {candidates.Count} 条候选，选择一条后点击应用。";
+            foreach (var c in candidates)
+                list.Items.Add($"{c.Name}   (AppID: {c.AppId})");
+            list.SelectedIndex = 0;
+        }
+
+        searchBtn.Click += async (_, _) => await DoSearch();
+        searchBox.KeyDown += async (_, args) =>
+        {
+            if (args.Key == VirtualKey.Enter)
+                await DoSearch();
+        };
+
+        var dialog = new ContentDialog
+        {
+            Title = "从 Steam 重新匹配元数据",
+            Content = body,
+            PrimaryButtonText = "应用选中项",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = XamlRoot,
+        };
+
+        _ = DoSearch();
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+            return;
+        if (list.SelectedIndex < 0 || list.SelectedIndex >= candidates.Count)
+            return;
+
+        var chosen = candidates[list.SelectedIndex];
+        ArtStatusText.Text = $"正在拉取「{chosen.Name}」的封面、背景与 Logo…";
+        ArtStatusText.Visibility = Visibility.Visible;
+
+        var updated = await App.Metadata.ApplyMatchAsync(App.Library, vm.Record, chosen.AppId, CancellationToken.None);
+        if (updated is not null)
+        {
+            vm.Refresh(updated);
+            RefreshGenreFilters();
+            ShowHero(vm);
+            PopulateDetail(vm);
+            ArtStatusText.Text = $"已成功匹配「{chosen.Name}」！";
+            ArtStatusText.Visibility = Visibility.Visible;
+        }
+    }
+
+    // ---- "今天玩什么" Random Picker ----
+
+    private void OnOpenRandom(object sender, RoutedEventArgs e) => OpenRandomPicker();
+
+    private void OnCloseRandom(object sender, RoutedEventArgs e) => CloseRandomOverlay();
+
+    private void CloseRandomOverlay()
+    {
+        _randomCts?.Cancel();
+        RandomOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    private void RebuildRandomScopes()
+    {
+        RandomScopesPanel.Children.Clear();
+        (RandomScope Scope, string Label)[] scopes =
+        [
+            (RandomScope.AllPlayable, "全部可玩"),
+            (RandomScope.Unplayed, "吃灰未玩"),
+            (RandomScope.Playing, "正在攻略"),
+            (RandomScope.Favorites, "我的收藏"),
+            (RandomScope.CurrentView, "当前筛选"),
+        ];
+
+        var gold = (Brush)Application.Current.Resources["GoldBrush"];
+        foreach (var (scope, label) in scopes)
+        {
+            var captured = scope;
+            var active = _randomScope == captured;
+            var btn = new Button
+            {
+                Content = label,
+                Style = (Style)Application.Current.Resources["QuietButton"],
+                Padding = new Thickness(11, 5, 11, 5),
+                FontSize = 12,
+                CornerRadius = new CornerRadius(14),
+                Background = active ? gold : new SolidColorBrush(Color.FromArgb(255, 24, 29, 39)),
+                Foreground = active ? new SolidColorBrush(Color.FromArgb(255, 26, 18, 6)) : (Brush)Application.Current.Resources["InkBrush"],
+            };
+            btn.Click += (_, _) =>
+            {
+                _randomScope = captured;
+                RebuildRandomScopes();
+                _ = SpinRandomAsync();
+            };
+            RandomScopesPanel.Children.Add(btn);
+        }
+    }
+
+    private List<GameItemViewModel> RandomPool()
+    {
+        IEnumerable<GameItemViewModel> source = _randomScope switch
+        {
+            RandomScope.Unplayed => _all.Where(g => !g.IsMissing && g.Record.PlayTimeSeconds == 0 && g.Record.LastPlayedAt is null),
+            RandomScope.Playing => _all.Where(g => !g.IsMissing && g.Record.PlayStatus == PlayStatus.Playing),
+            RandomScope.Favorites => _all.Where(g => !g.IsMissing && g.Record.IsFavorite),
+            RandomScope.CurrentView => _shown.Where(g => !g.IsMissing),
+            _ => _all.Where(g => !g.IsMissing),
+        };
+        return source.ToList();
+    }
+
+    private async void OnSpinRandom(object sender, RoutedEventArgs e) => await SpinRandomAsync();
+
+    private async Task SpinRandomAsync()
+    {
+        _randomCts?.Cancel();
+        _randomCts = new CancellationTokenSource();
+        var token = _randomCts.Token;
+
+        var pool = RandomPool();
+        if (pool.Count == 0)
+        {
+            _randomPicked = null;
+            RandomCoverBrush.ImageSource = null;
+            RandomPickedTitle.Text = "这个范围里还没有可选游戏";
+            RandomPickedMeta.Text = "换一个范围试试看。";
+            RandomPickedNote.Visibility = Visibility.Collapsed;
+            RandomPlayButton.IsEnabled = false;
+            RandomRevealButton.IsEnabled = false;
+            return;
+        }
+
+        RandomPlayButton.IsEnabled = false;
+        RandomRevealButton.IsEnabled = false;
+        RandomSpinButton.IsEnabled = false;
+
+        var steps = pool.Count == 1 ? 1 : 13;
+        GameItemViewModel winner = pool[_rng.Next(pool.Count)];
+        if (pool.Count > 1 && ReferenceEquals(winner, _randomPicked))
+            winner = pool[(pool.IndexOf(winner) + 1 + _rng.Next(pool.Count - 1)) % pool.Count];
+
+        try
+        {
+            for (var i = 0; i < steps; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                var preview = i == steps - 1 ? winner : pool[_rng.Next(pool.Count)];
+                ShowRandomCard(preview, final: i == steps - 1);
+                if (i < steps - 1)
+                {
+                    var delay = 40 + i * i * 2;
+                    await Task.Delay(delay, token);
+                }
+            }
+
+            _randomPicked = winner;
+            RandomPlayButton.IsEnabled = true;
+            RandomRevealButton.IsEnabled = true;
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        finally
+        {
+            RandomSpinButton.IsEnabled = true;
+        }
+    }
+
+    private void ShowRandomCard(GameItemViewModel vm, bool final)
+    {
+        RandomCoverPlaceholder.Background = vm.Placeholder;
+        RandomCoverBrush.ImageSource = vm.Cover;
+        RandomPickedTitle.Text = vm.Title;
+        RandomPickedMeta.Text = $"{vm.PlatformLabel} · {vm.GenreLabel} · {Labels.PlayTime(vm.Record.PlayTimeSeconds)}";
+        if (final && vm.HasProgressNote)
+        {
+            RandomPickedNote.Text = $"上次进度：{vm.ProgressNote}";
+            RandomPickedNote.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            RandomPickedNote.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void OnRevealRandom(object sender, RoutedEventArgs e)
+    {
+        if (_randomPicked is null)
+            return;
+        var id = _randomPicked.Record.Id;
+        CloseRandomOverlay();
+        Reveal(id);
+    }
+
+    private async void OnPlayRandom(object sender, RoutedEventArgs e)
+    {
+        if (_randomPicked is null)
+            return;
+        var vm = _randomPicked;
+        CloseRandomOverlay();
+        await PlayOrLocate(vm);
+    }
+
+    // ---- Launch / Favorite / Hide / Delete / Profiles ----
 
     private async Task Launch(GameItemViewModel vm, LaunchProfileRecord profile)
     {
@@ -763,7 +2239,8 @@ public sealed partial class LibraryPage : Page
         var fresh = App.Library.Get(Current.Record.Id);
         if (fresh is not null)
             Current.Refresh(fresh);
-        FavoriteButton.Content = favorite ? "已收藏" : "收藏";
+        FavoriteButton.Content = favorite ? "★ 已收藏" : "☆ 收藏";
+        RebuildShelvesBar();
     }
 
     private async void OnOpenFolder(object sender, RoutedEventArgs e)
@@ -791,6 +2268,7 @@ public sealed partial class LibraryPage : Page
         if (await dialog.ShowAsync() != ContentDialogResult.Primary)
             return;
         App.Library.UpdateHidden(vm.Record.Id, true);
+        DetailPane.Visibility = Visibility.Collapsed;
         Reload();
     }
 
@@ -813,6 +2291,7 @@ public sealed partial class LibraryPage : Page
         if (await dialog.ShowAsync() != ContentDialogResult.Primary)
             return;
         App.Library.DeleteGame(vm.Record.Id);
+        DetailPane.Visibility = Visibility.Collapsed;
         Reload();
     }
 
@@ -968,7 +2447,7 @@ public sealed partial class LibraryPage : Page
     {
         var dialog = new ContentDialog
         {
-            Title = "没能完成",
+            Title = "提示",
             Content = message,
             CloseButtonText = "好",
             XamlRoot = XamlRoot,
