@@ -53,6 +53,13 @@ public static class Labels
         return $"上次 {local:yyyy-MM-dd}";
     }
 
+    public static DateTimeOffset WeekStart()
+    {
+        var today = DateTime.Today;
+        var sinceMonday = ((int)today.DayOfWeek + 6) % 7;
+        return new DateTimeOffset(today.AddDays(-sinceMonday));
+    }
+
     public static IReadOnlyList<Genre> GenreOrder { get; } =
     [
         Genre.Shooter,

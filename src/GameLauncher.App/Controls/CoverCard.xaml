@@ -57,7 +57,7 @@
                 CornerRadius="8"
                 Background="#E6141820"
                 IsHitTestVisible="False">
-                <TextBlock Text="正在运行" FontSize="11" Foreground="{StaticResource GoldBrush}" />
+                <TextBlock Text="{Binding StateBadge}" FontSize="11" Foreground="{StaticResource GoldBrush}" />
             </Border>
         </Grid>
         <Border

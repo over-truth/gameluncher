@@ -5,10 +5,32 @@ using GameLauncher.Core.Scanning;
 
 namespace GameLauncher.Core.Launching;
 
-public sealed record LaunchActivity(Guid GameId, bool Running);
+public enum LaunchState
+{
+    Idle,
+    Starting,
+    Running,
+}
+
+public enum SessionResult
+{
+    Recorded,
+    TooShort,
+    TooLong,
+    NotDetected,
+    Cancelled,
+}
+
+public sealed record LaunchActivity(Guid GameId, LaunchState State, SessionResult? Result = null, long Seconds = 0);
 
 public sealed class LaunchService
 {
+    private static readonly TimeSpan PlatformWait = TimeSpan.FromMinutes(3);
+    private static readonly TimeSpan ChildWait = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan HandoffWait = TimeSpan.FromSeconds(6);
+    private const long MinimumSeconds = 15;
+    private const long MaximumSeconds = 24 * 3600;
+
     private static readonly HashSet<string> IgnoredProcesses = new(StringComparer.OrdinalIgnoreCase)
     {
         "steam.exe",
@@ -23,23 +45,42 @@ public sealed class LaunchService
 
     private readonly LibraryRepository _library;
     private readonly object _runGate = new();
-    private readonly HashSet<Guid> _running = [];
+    private readonly Dictionary<Guid, LaunchState> _states = [];
+    private readonly Dictionary<Guid, CancellationTokenSource> _waits = [];
+    private readonly Dictionary<Guid, LaunchActivity> _ended = [];
 
     public LaunchService(LibraryRepository library) => _library = library;
 
     public event EventHandler<LaunchActivity>? ActivityChanged;
 
-    public bool IsRunning(Guid gameId)
+    public LaunchState StateOf(Guid gameId)
     {
         lock (_runGate)
-            return _running.Contains(gameId);
+            return _states.TryGetValue(gameId, out var state) ? state : LaunchState.Idle;
+    }
+
+    public bool IsRunning(Guid gameId) => StateOf(gameId) != LaunchState.Idle;
+
+    public LaunchActivity? LastEnded(Guid gameId)
+    {
+        lock (_runGate)
+            return _ended.TryGetValue(gameId, out var ended) ? ended : null;
+    }
+
+    public void StopWaiting(Guid gameId)
+    {
+        lock (_runGate)
+        {
+            if (_waits.TryGetValue(gameId, out var wait))
+                wait.Cancel();
+        }
     }
 
     public void Launch(GameRecord game, LaunchProfileRecord profile)
     {
-        _library.MarkLaunched(game.Id);
         if (IsRunning(game.Id))
             return;
+        _library.MarkLaunched(game.Id);
 
         if (profile.Kind == LaunchKind.Platform)
             LaunchPlatform(game, profile);
@@ -58,21 +99,21 @@ public sealed class LaunchService
                     throw new InvalidOperationException("这条游戏没有 Steam AppId，不能通过 Steam 启动。");
                 var beforeSteam = SnapshotProcessIds();
                 Start(steam, PlatformLaunch.SteamArguments(game.PlatformAppId, profile.Arguments), Path.GetDirectoryName(steam))?.Dispose();
-                BeginSession(game, beforeSteam, watchInstallFolder: true);
+                BeginSession(game, beforeSteam, PlatformWait);
                 return;
             case GamePlatform.Epic:
                 var epic = PlatformLaunch.EpicUri(game.PlatformAppId)
                     ?? throw new InvalidOperationException("缺少 Epic 应用标识。可以改成直接运行。");
                 var beforeEpic = SnapshotProcessIds();
                 StartShell(epic);
-                BeginSession(game, beforeEpic, watchInstallFolder: true);
+                BeginSession(game, beforeEpic, PlatformWait);
                 return;
             case GamePlatform.Gog:
                 if (string.IsNullOrWhiteSpace(game.PlatformAppId))
                     throw new InvalidOperationException("缺少 GOG 游戏 Id。可以改成直接运行。");
                 var beforeGog = SnapshotProcessIds();
                 StartShell(PlatformLaunch.GogUri(game.PlatformAppId));
-                BeginSession(game, beforeGog, watchInstallFolder: true);
+                BeginSession(game, beforeGog, PlatformWait);
                 return;
             default:
                 LaunchExecutable(game, profile);
@@ -91,13 +132,20 @@ public sealed class LaunchService
             ?? game.InstallPath;
         var before = SnapshotProcessIds();
         var process = Start(exe, profile.Arguments ?? "", work);
-        BeginSession(game, before, watchInstallFolder: process is null, started: process);
+        BeginSession(game, before, ChildWait, process);
     }
 
-    private void BeginSession(GameRecord game, HashSet<int> before, bool watchInstallFolder, Process? started = null)
+    private void BeginSession(GameRecord game, HashSet<int> before, TimeSpan wait, Process? started = null)
     {
-        SetRunning(game.Id, true);
-        _ = TrackAsync(game, started, watchInstallFolder, before);
+        var cancel = new CancellationTokenSource();
+        lock (_runGate)
+        {
+            _waits[game.Id] = cancel;
+            _ended.Remove(game.Id);
+        }
+
+        SetState(game.Id, LaunchState.Starting);
+        _ = TrackAsync(game, started, before, wait, cancel);
     }
 
     private Process? Start(string fileName, string arguments, string? workingDirectory)
@@ -135,37 +183,61 @@ public sealed class LaunchService
         });
     }
 
-    private async Task TrackAsync(GameRecord game, Process? started, bool watchInstallFolder, HashSet<int> before)
+    private async Task TrackAsync(GameRecord game, Process? started, HashSet<int> before, TimeSpan wait, CancellationTokenSource cancel)
     {
-        var clock = Stopwatch.StartNew();
+        var result = SessionResult.NotDetected;
+        long seconds = 0;
         Process? target = null;
         try
         {
-            if (!watchInstallFolder && started is not null)
+            if (started is not null && !await ExitedWithinAsync(started, TimeSpan.FromSeconds(8), cancel.Token).ConfigureAwait(false))
             {
                 target = started;
-                var exitedQuickly = await ExitedWithinAsync(target, TimeSpan.FromSeconds(8)).ConfigureAwait(false);
-                if (exitedQuickly)
-                {
-                    target.Dispose();
-                    target = await WaitForGameProcessAsync(game, before, TimeSpan.FromSeconds(20)).ConfigureAwait(false);
-                }
             }
             else
             {
                 started?.Dispose();
-                target = await WaitForGameProcessAsync(game, before, TimeSpan.FromSeconds(25)).ConfigureAwait(false);
+                target = await WaitForGameProcessAsync(game, before, wait, cancel.Token).ConfigureAwait(false);
             }
 
             if (target is null)
                 return;
 
-            if (!target.HasExited)
-                await target.WaitForExitAsync().ConfigureAwait(false);
+            lock (_runGate)
+                _waits.Remove(game.Id);
+            var startedAt = DateTimeOffset.Now;
+            var clock = Stopwatch.StartNew();
+            var played = TimeSpan.Zero;
+            SetState(game.Id, LaunchState.Running);
 
-            var seconds = (long)clock.Elapsed.TotalSeconds;
-            if (seconds is >= 15 and < 24 * 3600)
-                _library.AddPlayTime(game.Id, seconds);
+            // Launchers often exit right after handing off to the real game exe.
+            while (target is not null)
+            {
+                if (!target.HasExited)
+                    await target.WaitForExitAsync().ConfigureAwait(false);
+                played = clock.Elapsed;
+                target.Dispose();
+                target = await WaitForGameProcessAsync(game, before, HandoffWait, CancellationToken.None).ConfigureAwait(false);
+            }
+
+            seconds = (long)played.TotalSeconds;
+            if (seconds < MinimumSeconds)
+            {
+                result = SessionResult.TooShort;
+            }
+            else if (seconds >= MaximumSeconds)
+            {
+                result = SessionResult.TooLong;
+            }
+            else
+            {
+                _library.RecordSession(game.Id, startedAt, seconds);
+                result = SessionResult.Recorded;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            result = SessionResult.Cancelled;
         }
         catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException)
         {
@@ -173,18 +245,23 @@ public sealed class LaunchService
         finally
         {
             target?.Dispose();
-            SetRunning(game.Id, false);
+            started?.Dispose();
+            lock (_runGate)
+                _waits.Remove(game.Id);
+            cancel.Dispose();
+            Finish(game.Id, result, seconds);
         }
     }
 
-    private static async Task<bool> ExitedWithinAsync(Process process, TimeSpan window)
+    private static async Task<bool> ExitedWithinAsync(Process process, TimeSpan window, CancellationToken cancellationToken)
     {
-        var wait = process.WaitForExitAsync();
-        var finished = await Task.WhenAny(wait, Task.Delay(window)).ConfigureAwait(false);
+        var wait = process.WaitForExitAsync(CancellationToken.None);
+        var finished = await Task.WhenAny(wait, Task.Delay(window, cancellationToken)).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
         return finished == wait && process.HasExited;
     }
 
-    private static async Task<Process?> WaitForGameProcessAsync(GameRecord game, HashSet<int> before, TimeSpan window)
+    private static async Task<Process?> WaitForGameProcessAsync(GameRecord game, HashSet<int> before, TimeSpan window, CancellationToken cancellationToken)
     {
         var deadline = DateTime.UtcNow + window;
         while (DateTime.UtcNow < deadline)
@@ -192,7 +269,7 @@ public sealed class LaunchService
             var found = FindGameProcess(game, before);
             if (found is not null)
                 return found;
-            await Task.Delay(800).ConfigureAwait(false);
+            await Task.Delay(800, cancellationToken).ConfigureAwait(false);
         }
 
         return null;
@@ -270,13 +347,28 @@ public sealed class LaunchService
         }
     }
 
-    private void SetRunning(Guid id, bool running)
+    private void SetState(Guid id, LaunchState state)
     {
-        bool changed;
         lock (_runGate)
-            changed = running ? _running.Add(id) : _running.Remove(id);
-        if (changed)
-            ActivityChanged?.Invoke(this, new LaunchActivity(id, running));
+        {
+            if (_states.TryGetValue(id, out var current) && current == state)
+                return;
+            _states[id] = state;
+        }
+
+        ActivityChanged?.Invoke(this, new LaunchActivity(id, state));
+    }
+
+    private void Finish(Guid id, SessionResult result, long seconds)
+    {
+        var activity = new LaunchActivity(id, LaunchState.Idle, result, seconds);
+        lock (_runGate)
+        {
+            _states.Remove(id);
+            _ended[id] = activity;
+        }
+
+        ActivityChanged?.Invoke(this, activity);
     }
 
     private static string? FirstExistingDirectory(params string?[] candidates)

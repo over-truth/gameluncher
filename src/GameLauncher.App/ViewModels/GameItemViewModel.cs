@@ -1,3 +1,4 @@
+using GameLauncher.Core.Launching;
 using GameLauncher.Core.Metadata;
 using GameLauncher.Core.Models;
 using Microsoft.UI;
@@ -24,7 +25,7 @@ public sealed class GameItemViewModel : Observable
 
     private GameRecord _record;
     private bool _selected;
-    private bool _running;
+    private LaunchState _state;
 
     public GameItemViewModel(GameRecord record)
     {
@@ -64,12 +65,13 @@ public sealed class GameItemViewModel : Observable
     {
         get
         {
-            var state = _running ? "正在运行   ·   " : IsMissing ? "未找到   ·   " : "";
+            var state = IsRunning ? $"{StateBadge}   ·   " : IsMissing ? "未找到   ·   " : "";
             return $"{state}{PlatformLabel}   ·   {GenreLabel}   ·   {Labels.LastPlayed(_record.LastPlayedAt)}   ·   {Labels.PlayTime(_record.PlayTimeSeconds)}";
         }
     }
 
-    public string ContinueMeta => _running ? "正在运行" : Labels.LastPlayed(_record.LastPlayedAt);
+    public string ContinueMeta => IsRunning ? StateBadge : Labels.LastPlayed(_record.LastPlayedAt);
+    public string StateBadge => _state == LaunchState.Starting ? "正在启动" : "正在运行";
     public ImageSource? Cover { get; private set; }
     public ImageSource? Hero { get; private set; }
     public Stretch CoverStretch { get; private set; } = Stretch.UniformToFill;
@@ -84,20 +86,32 @@ public sealed class GameItemViewModel : Observable
     public Visibility SummaryVisibility => Summary is null ? Visibility.Collapsed : Visibility.Visible;
     public bool IsMissing => !InstallStatus.IsPresent(_record);
     public Visibility MissingVisibility => IsMissing ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility RunningVisibility => _running ? Visibility.Visible : Visibility.Collapsed;
-    public string PlayGlyph => _running ? "\uE73E" : IsMissing ? "\uE8B7" : "\uE768";
-    public bool CanPlay => !_running;
-    public string LaunchLabel => _running ? "正在运行" : IsMissing ? "定位文件" : "启动";
-    public Visibility MoreLaunchVisibility => !_running && !IsMissing && _record.Profiles.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
-
-    public bool IsRunning
+    public Visibility RunningVisibility => IsRunning ? Visibility.Visible : Visibility.Collapsed;
+    public string PlayGlyph => _state switch
     {
-        get => _running;
+        LaunchState.Starting => "\uE823",
+        LaunchState.Running => "\uE73E",
+        _ => IsMissing ? "\uE8B7" : "\uE768",
+    };
+    public bool CanPlay => !IsRunning;
+    public string LaunchLabel => _state switch
+    {
+        LaunchState.Starting => "取消等待",
+        LaunchState.Running => "正在运行",
+        _ => IsMissing ? "定位文件" : "启动",
+    };
+    public Visibility MoreLaunchVisibility => !IsRunning && !IsMissing && _record.Profiles.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+
+    public bool IsRunning => _state != LaunchState.Idle;
+
+    public LaunchState State
+    {
+        get => _state;
         set
         {
-            if (_running == value)
+            if (_state == value)
                 return;
-            _running = value;
+            _state = value;
             NotifyPresence();
         }
     }
@@ -150,6 +164,8 @@ public sealed class GameItemViewModel : Observable
         OnPropertyChanged(nameof(LaunchLabel));
         OnPropertyChanged(nameof(MoreLaunchVisibility));
         OnPropertyChanged(nameof(IsRunning));
+        OnPropertyChanged(nameof(State));
+        OnPropertyChanged(nameof(StateBadge));
     }
 
     private void LoadImages()

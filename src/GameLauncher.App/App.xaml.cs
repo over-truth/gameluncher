@@ -16,6 +16,9 @@ public partial class App : Application
 
     public App()
     {
+        if (!SingleInstance.Claim())
+            Environment.Exit(0);
+
         UnhandledException += (_, args) => WriteCrash(args.Exception);
         InitializeComponent();
 
@@ -31,11 +34,13 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-        Window = new MainWindow();
-        Window.Activate();
+        var window = new MainWindow();
+        Window = window;
+        window.Activate();
+        SingleInstance.Listen(() => window.DispatcherQueue.TryEnqueue(window.Summon));
     }
 
-    private static void WriteCrash(Exception exception)
+    public static void WriteCrash(Exception exception)
     {
         try
         {

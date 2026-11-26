@@ -23,6 +23,7 @@ public sealed partial class LibraryPage : Page
     private bool _favoritesOnly;
     private bool _suspend;
     private CancellationTokenSource? _enrich;
+    private (Guid Id, string? Problem)? _reveal;
 
     public LibraryPage()
     {
@@ -42,6 +43,7 @@ public sealed partial class LibraryPage : Page
         {
             App.Launcher.ActivityChanged += OnActivity;
             Reload();
+            ApplyReveal();
         };
         Unloaded += (_, _) =>
         {
@@ -109,7 +111,7 @@ public sealed partial class LibraryPage : Page
         {
             if (record.IsHidden)
                 continue;
-            var vm = new GameItemViewModel(record) { IsRunning = App.Launcher.IsRunning(record.Id) };
+            var vm = new GameItemViewModel(record) { State = App.Launcher.StateOf(record.Id) };
             vm.OpenCommand = new RelayCommand(() => Open(vm));
             vm.PlayCommand = new RelayCommand(() => _ = PlayOrLocate(vm));
             _all.Add(vm);
@@ -154,9 +156,47 @@ public sealed partial class LibraryPage : Page
         HeroMeta.Text = vm.HeroSubtitle;
         HeroSummary.Text = vm.Summary ?? "";
         HeroSummary.Visibility = vm.SummaryVisibility;
-        LaunchButton.Content = vm.LaunchLabel;
-        LaunchButton.IsEnabled = vm.CanPlay;
+        PaintLaunch(vm);
         SetBackdrop(vm);
+    }
+
+    private void PaintLaunch(GameItemViewModel vm)
+    {
+        LaunchButton.Content = vm.LaunchLabel;
+        LaunchButton.IsEnabled = vm.State != LaunchState.Running;
+        var session = SessionLine(vm);
+        HeroSession.Text = session;
+        HeroSession.Visibility = session.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private static string SessionLine(GameItemViewModel vm)
+    {
+        var id = vm.Record.Id;
+        switch (vm.State)
+        {
+            case LaunchState.Starting:
+                return "正在启动，检测到游戏进程后才开始计时。一直没反应可以点「取消等待」。";
+            case LaunchState.Running:
+                return "";
+        }
+
+        var week = App.Library.SecondsSince(id, Labels.WeekStart());
+        var weekText = week > 0 ? $"   ·   本周 {Labels.PlayTime(week)}" : "";
+        var ended = App.Launcher.LastEnded(id);
+        switch (ended?.Result)
+        {
+            case SessionResult.Recorded:
+                return $"这一局 {Labels.PlayTime(ended.Seconds)}{weekText}";
+            case SessionResult.TooShort:
+                return "这一局不到 15 秒，没有计入时长。";
+            case SessionResult.TooLong:
+                return "这一局超过 24 小时，像是忘了关游戏，没有计入时长。";
+            case SessionResult.NotDetected:
+                return "没检测到游戏进程，这次没有记时长。如果游戏其实开着，可以在详情里改成直接运行 exe。";
+        }
+
+        var last = App.Library.LastSession(id);
+        return last is null ? "" : $"上一局 {Labels.PlayTime(last.Seconds)}{weekText}";
     }
 
     private void ApplyFilter()
@@ -251,8 +291,7 @@ public sealed partial class LibraryPage : Page
         HeroTitle.Text = vm.Title;
         HeroMeta.Text = vm.HeroSubtitle;
         FavoriteButton.Content = vm.Record.IsFavorite ? "已收藏" : "收藏";
-        LaunchButton.Content = vm.LaunchLabel;
-        LaunchButton.IsEnabled = vm.CanPlay;
+        PaintLaunch(vm);
         MoreLaunchButton.Visibility = vm.MoreLaunchVisibility;
         HeroSummary.Text = vm.Summary ?? "";
         HeroSummary.Visibility = vm.SummaryVisibility;
@@ -353,14 +392,10 @@ public sealed partial class LibraryPage : Page
             var vm = _all.FirstOrDefault(item => item.Record.Id == activity.GameId);
             if (vm is null)
                 return;
-            if (!activity.Running)
-            {
-                var fresh = App.Library.Get(vm.Record.Id);
-                if (fresh is not null)
-                    vm.Refresh(fresh);
-            }
-
-            vm.IsRunning = activity.Running;
+            var fresh = App.Library.Get(vm.Record.Id);
+            if (fresh is not null)
+                vm.Refresh(fresh);
+            vm.State = activity.State;
             if (ReferenceEquals(Current, vm))
                 ShowHero(vm);
             RebuildContinue();
@@ -414,7 +449,7 @@ public sealed partial class LibraryPage : Page
     public void ShowGameMenu(GameItemViewModel vm, FrameworkElement anchor)
     {
         var menu = new MenuFlyout();
-        menu.Items.Add(Item(vm.LaunchLabel, "\uE768", () => _ = PlayOrLocate(vm)));
+        menu.Items.Add(Item(vm.LaunchLabel, "\uE768", () => _ = PrimaryAction(vm)));
         menu.Items.Add(Item("详情", "\uE70F", () => OpenDetail(vm)));
         menu.Items.Add(Item("重命名", "\uE8AC", () => _ = RenameGame(vm)));
         menu.Items.Add(FolderMenu(vm));
@@ -571,6 +606,49 @@ public sealed partial class LibraryPage : Page
         Filmstrip.ScrollIntoView(vm);
     }
 
+    public void Reveal(Guid id, string? problem = null)
+    {
+        _reveal = (id, problem);
+        if (IsLoaded)
+            ApplyReveal();
+    }
+
+    private void ApplyReveal()
+    {
+        if (_reveal is not { } reveal)
+            return;
+        _reveal = null;
+        var vm = _all.FirstOrDefault(item => item.Record.Id == reveal.Id);
+        if (vm is null)
+            return;
+        if (!_shown.Contains(vm))
+        {
+            _suspend = true;
+            SearchBox.Text = "";
+            FilterPlatformBox.SelectedIndex = 0;
+            FilterGenreBox.SelectedIndex = 0;
+            _suspend = false;
+            _favoritesOnly = false;
+            FavoriteFilterButton.Opacity = 0.55;
+            ApplyFilter();
+        }
+
+        Open(vm);
+        if (reveal.Problem is not null)
+            _ = Alert(reveal.Problem);
+    }
+
+    private async Task PrimaryAction(GameItemViewModel vm)
+    {
+        if (vm.State == LaunchState.Starting)
+        {
+            App.Launcher.StopWaiting(vm.Record.Id);
+            return;
+        }
+
+        await PlayOrLocate(vm);
+    }
+
     private async Task PlayOrLocate(GameItemViewModel vm)
     {
         if (vm.IsRunning)
@@ -609,7 +687,7 @@ public sealed partial class LibraryPage : Page
 
     private async Task Play(GameItemViewModel vm)
     {
-        var profile = vm.Record.Profiles.FirstOrDefault(item => item.IsDefault) ?? vm.Record.Profiles.FirstOrDefault();
+        var profile = vm.Record.DefaultProfile;
         if (profile is null)
         {
             await Alert("这条游戏还没有启动方案。");
@@ -622,7 +700,7 @@ public sealed partial class LibraryPage : Page
     private async void OnLaunch(object sender, RoutedEventArgs e)
     {
         if (Current is not null)
-            await PlayOrLocate(Current);
+            await PrimaryAction(Current);
     }
 
     private void OnChooseProfile(object sender, RoutedEventArgs e)

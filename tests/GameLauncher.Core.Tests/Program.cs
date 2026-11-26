@@ -271,14 +271,32 @@ try
         InstallPath = matched,
     }), "steam folder counts as installed");
     repository.MarkLaunched(stored.Id);
-    repository.AddPlayTime(stored.Id, 40);
+    var lastWeek = DateTimeOffset.Now.AddDays(-8);
+    repository.RecordSession(stored.Id, lastWeek, 600);
+    repository.RecordSession(stored.Id, DateTimeOffset.Now.AddMinutes(-50), 40);
     var played = repository.Get(stored.Id)!;
-    Check(played.Genre == Genre.Shooter && played.LastPlayedAt is not null && played.PlayTimeSeconds == 40, "genre and play time");
+    Check(played.Genre == Genre.Shooter && played.LastPlayedAt is not null && played.PlayTimeSeconds == 640, "genre and play time");
+    Check(repository.LastSession(stored.Id)?.Seconds == 40, "last session is the newest");
+    Check(repository.SecondsSince(stored.Id, DateTimeOffset.Now.AddDays(-7)) == 40, "sessions since a date");
+    Check(stored.Profiles.Count > 0 && repository.Get(stored.Id)!.DefaultProfile?.IsDefault == true, "default profile");
     var profile = played.Profiles[0];
     profile.Arguments = "-windowed";
     profile.Name = "窗口";
     repository.UpdateProfile(profile);
     Check(repository.Get(stored.Id)!.Profiles.Single(item => item.Id == profile.Id).Arguments == "-windowed", "profile update");
+    var cmd = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+    var quick = new GameRecord { Id = Guid.NewGuid(), Title = "Quick", Platform = GamePlatform.Standalone, InstallPath = Path.Combine(root, "quick"), ExecutablePath = cmd };
+    var waiting = await RunSession(repository, quick, "/c exit", async launcher =>
+    {
+        await Task.Delay(1500);
+        Check(launcher.StateOf(quick.Id) == LaunchState.Starting, "launch keeps waiting after a launcher exits");
+        launcher.StopWaiting(quick.Id);
+    });
+    Check(waiting.End.Result == SessionResult.Cancelled && waiting.States.SequenceEqual([LaunchState.Starting, LaunchState.Idle]), "waiting can be cancelled");
+    var brief = await RunSession(repository, quick, "/c ping -n 10 127.0.0.1 >nul", null);
+    Check(brief.States.SequenceEqual([LaunchState.Starting, LaunchState.Running, LaunchState.Idle]), "launch reports starting then running");
+    Check(brief.End.Result == SessionResult.TooShort && repository.LastSession(quick.Id) is null, "short session is not recorded");
+
     repository.AddRoot(root);
     Check(repository.ListRoots().Count == 1, "scan root saved");
     repository.DeleteGame(stored.Id);
@@ -362,6 +380,30 @@ Check(cry?.AppId == "298110", "cover search prefers the base game");
 
 Console.WriteLine(failed == 0 ? "all checks passed" : $"{failed} failed");
 return failed == 0 ? 0 : 1;
+
+static async Task<(LaunchActivity End, List<LaunchState> States)> RunSession(
+    LibraryRepository repository,
+    GameRecord game,
+    string arguments,
+    Func<LaunchService, Task>? during)
+{
+    var launcher = new LaunchService(repository);
+    var states = new List<LaunchState>();
+    var ended = new TaskCompletionSource<LaunchActivity>(TaskCreationOptions.RunContinuationsAsynchronously);
+    launcher.ActivityChanged += (_, activity) =>
+    {
+        lock (states)
+            states.Add(activity.State);
+        if (activity.State == LaunchState.Idle)
+            ended.TrySetResult(activity);
+    };
+    launcher.Launch(game, new LaunchProfileRecord { Id = Guid.NewGuid(), GameId = game.Id, Kind = LaunchKind.Executable, Arguments = arguments });
+    if (during is not null)
+        await during(launcher);
+    var end = await ended.Task.WaitAsync(TimeSpan.FromSeconds(40));
+    lock (states)
+        return (end, states.ToList());
+}
 
 static void WriteExe(string path, int bytes)
 {

@@ -21,7 +21,11 @@ public sealed class GameRecord
     public int SortOrder { get; set; }
     public string? Folder { get; set; }
     public List<LaunchProfileRecord> Profiles { get; set; } = [];
+
+    public LaunchProfileRecord? DefaultProfile => Profiles.FirstOrDefault(profile => profile.IsDefault) ?? Profiles.FirstOrDefault();
 }
+
+public sealed record PlaySession(Guid GameId, DateTimeOffset StartedAt, long Seconds);
 
 public sealed class LaunchProfileRecord
 {

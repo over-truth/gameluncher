@@ -123,6 +123,7 @@
                         <StackPanel x:Name="HeroPanel" MaxWidth="760" HorizontalAlignment="Left" Spacing="14" VerticalAlignment="Center" RightTapped="OnHeroRightTapped">
                             <TextBlock x:Name="HeroTitle" FontSize="52" FontFamily="Segoe UI Variable Display" TextWrapping="Wrap" />
                             <TextBlock x:Name="HeroMeta" Foreground="{StaticResource MuteBrush}" TextWrapping="Wrap" />
+                            <TextBlock x:Name="HeroSession" Foreground="{StaticResource GoldBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
                             <TextBlock x:Name="HeroSummary" TextWrapping="Wrap" MaxLines="3" Opacity="0.88" />
                             <StackPanel Orientation="Horizontal" Spacing="10">
                                 <Button x:Name="LaunchButton" Content="启动" Style="{StaticResource PrimaryButton}" Click="OnLaunch" />

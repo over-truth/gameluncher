@@ -59,6 +59,14 @@ public sealed class LibraryRepository
                 CREATE TABLE IF NOT EXISTS scan_roots (
                     path TEXT PRIMARY KEY
                 );
+                CREATE TABLE IF NOT EXISTS play_sessions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    game_id TEXT NOT NULL,
+                    started_at TEXT NOT NULL,
+                    seconds INTEGER NOT NULL,
+                    FOREIGN KEY(game_id) REFERENCES games(id) ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS ix_play_sessions_game ON play_sessions(game_id, started_at);
                 """;
             command.ExecuteNonQuery();
             EnsureColumn(connection, "games", "folder", "TEXT");
@@ -411,20 +419,66 @@ public sealed class LibraryRepository
         }
     }
 
-    public void AddPlayTime(Guid id, long seconds)
+    public void RecordSession(Guid id, DateTimeOffset startedAt, long seconds)
     {
         if (seconds <= 0)
             return;
         lock (_gate)
         {
             using var connection = Open();
-            using var command = connection.CreateCommand();
-            command.CommandText = "UPDATE games SET play_time_seconds = play_time_seconds + $seconds WHERE id = $id";
-            command.Parameters.AddWithValue("$seconds", seconds);
-            command.Parameters.AddWithValue("$id", id.ToString("D"));
-            command.ExecuteNonQuery();
+            using var transaction = connection.BeginTransaction();
+            using (var insert = connection.CreateCommand())
+            {
+                insert.Transaction = transaction;
+                insert.CommandText = "INSERT INTO play_sessions (game_id, started_at, seconds) VALUES ($id, $started, $seconds)";
+                insert.Parameters.AddWithValue("$id", id.ToString("D"));
+                insert.Parameters.AddWithValue("$started", SessionTime(startedAt));
+                insert.Parameters.AddWithValue("$seconds", seconds);
+                insert.ExecuteNonQuery();
+            }
+
+            using (var total = connection.CreateCommand())
+            {
+                total.Transaction = transaction;
+                total.CommandText = "UPDATE games SET play_time_seconds = play_time_seconds + $seconds WHERE id = $id";
+                total.Parameters.AddWithValue("$seconds", seconds);
+                total.Parameters.AddWithValue("$id", id.ToString("D"));
+                total.ExecuteNonQuery();
+            }
+
+            transaction.Commit();
         }
     }
+
+    public PlaySession? LastSession(Guid id)
+    {
+        lock (_gate)
+        {
+            using var connection = Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT started_at, seconds FROM play_sessions WHERE game_id = $id ORDER BY started_at DESC LIMIT 1";
+            command.Parameters.AddWithValue("$id", id.ToString("D"));
+            using var reader = command.ExecuteReader();
+            if (!reader.Read())
+                return null;
+            return new PlaySession(id, DateTimeOffset.Parse(reader.GetString(0)), reader.GetInt64(1));
+        }
+    }
+
+    public long SecondsSince(Guid id, DateTimeOffset since)
+    {
+        lock (_gate)
+        {
+            using var connection = Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT COALESCE(SUM(seconds), 0) FROM play_sessions WHERE game_id = $id AND started_at >= $since";
+            command.Parameters.AddWithValue("$id", id.ToString("D"));
+            command.Parameters.AddWithValue("$since", SessionTime(since));
+            return Convert.ToInt64(command.ExecuteScalar());
+        }
+    }
+
+    private static string SessionTime(DateTimeOffset value) => value.ToUniversalTime().ToString("O");
 
     public void UpdateIdentity(Guid id, GamePlatform platform, string appId)
     {
