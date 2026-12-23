@@ -6,7 +6,7 @@
   IgnorableNamespaces="uap rescap">
   <Identity Name="GameLauncher" Publisher="CN=GameLauncher" Version="1.0.0.0" />
   <Properties>
-    <DisplayName>游戏启动器</DisplayName>
+    <DisplayName>游匣</DisplayName>
     <PublisherDisplayName>GameLauncher</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
@@ -19,8 +19,8 @@
   <Applications>
     <Application Id="App" Executable="$targetnametoken$.exe" EntryPoint="$targetentrypoint$">
       <uap:VisualElements
-        DisplayName="游戏启动器"
-        Description="扫描、陈列并启动本机游戏"
+        DisplayName="游匣"
+        Description="把本机游戏收进一只匣子里"
         BackgroundColor="transparent"
         Square150x150Logo="Assets\Square150x150Logo.png"
         Square44x44Logo="Assets\Square44x44Logo.png">

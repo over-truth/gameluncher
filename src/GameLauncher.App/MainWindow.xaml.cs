@@ -44,7 +44,7 @@ public sealed partial class MainWindow : Window
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(DragRegion);
         StyleCaption();
-        _tray = new TrayIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"), "游戏启动器");
+        _tray = new TrayIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "Youxia.ico"), "游匣");
         _tray.Invoked += () => DispatcherQueue.TryEnqueue(Summon);
         _tray.HotkeyInvoked += () => DispatcherQueue.TryEnqueue(() =>
         {
@@ -119,7 +119,7 @@ public sealed partial class MainWindow : Window
         if (_trayHinted)
             return;
         _trayHinted = true;
-        _tray.Notify("游戏启动器还在托盘里", $"按 {_tray.HotkeyLabel} 随时呼出快启；单击托盘图标打开，右键可快速启动或退出。");
+        _tray.Notify("游匣还在托盘里", $"按 {_tray.HotkeyLabel} 随时呼出快启；单击托盘图标打开，右键可快速启动或退出。");
     }
 
     private void Quit()
@@ -1045,7 +1045,7 @@ public sealed partial class MainWindow : Window
 
     private void ApplyIcon()
     {
-        var icon = Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico");
+        var icon = Path.Combine(AppContext.BaseDirectory, "Assets", "Youxia.ico");
         if (File.Exists(icon))
             AppWindow.SetIcon(icon);
         var png = Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.png");
