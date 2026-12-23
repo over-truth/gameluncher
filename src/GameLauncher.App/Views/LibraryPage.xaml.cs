@@ -1157,8 +1157,8 @@ public sealed partial class LibraryPage : Page
         foreach (var opt in Labels.AllPlayStatuses)
         {
             var status = opt.Status;
-            var check = Current.Record.PlayStatus == status ? "✓  " : "";
-            menu.Items.Add(Item($"{check}{opt.Name}", "\uE73E", () => SetPlayStatus(Current, status)));
+            var selected = Current.Record.PlayStatus == status;
+            menu.Items.Add(CheckedItem(opt.Name, selected, () => SetPlayStatus(Current, status)));
         }
 
         menu.ShowAt(StatusQuickButton);
@@ -1347,12 +1347,12 @@ public sealed partial class LibraryPage : Page
 
     private MenuFlyoutSubItem StatusSubMenu(GameItemViewModel vm)
     {
-        var sub = new MenuFlyoutSubItem { Text = "标记状态" };
+        var sub = new MenuFlyoutSubItem { Text = $"标记状态 · {Labels.PlayStatusName(vm.Record.PlayStatus)}" };
         foreach (var opt in Labels.AllPlayStatuses)
         {
             var status = opt.Status;
-            var label = vm.Record.PlayStatus == status ? $"✓  {opt.Name}" : opt.Name;
-            sub.Items.Add(Item(label, "\uE73E", () => SetPlayStatus(vm, status)));
+            var selected = vm.Record.PlayStatus == status;
+            sub.Items.Add(CheckedItem(opt.Name, selected, () => SetPlayStatus(vm, status)));
         }
 
         return sub;
@@ -1373,7 +1373,7 @@ public sealed partial class LibraryPage : Page
         {
             var folder = name;
             var current = string.Equals(vm.Record.Folder, folder, StringComparison.OrdinalIgnoreCase);
-            move.Items.Add(Item(current ? $"✓  {folder}" : folder, "\uE8B7", () => AssignFolder(vm, folder)));
+            move.Items.Add(CheckedItem(folder, current, () => AssignFolder(vm, folder)));
         }
 
         if (move.Items.Count > 0)
@@ -1494,6 +1494,15 @@ public sealed partial class LibraryPage : Page
         {
             Text = text,
             Icon = new FontIcon { Glyph = glyph },
+            Command = new RelayCommand(action),
+        };
+
+    // 单选菜单项：只有当前值带勾，其余用透明勾占位以保持文字左对齐。
+    private static MenuFlyoutItem CheckedItem(string text, bool selected, Action action)
+        => new()
+        {
+            Text = text,
+            Icon = new FontIcon { Glyph = "\uE73E", Opacity = selected ? 1 : 0 },
             Command = new RelayCommand(action),
         };
 
