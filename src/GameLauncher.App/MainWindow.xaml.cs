@@ -86,6 +86,7 @@ public sealed partial class MainWindow : Window
         UpdateMusicButton();
         UpdateGamepadHud();
         StartBackgroundSilentScan();
+        StartDeferredRepair();
     }
 
     public void Summon()
@@ -133,6 +134,29 @@ public sealed partial class MainWindow : Window
     }
 
     // ---- Background Silent Platform Scan ----
+
+    // Maintenance must not block first paint; if it changed anything, refresh
+    // the library view once it lands.
+    private void StartDeferredRepair()
+    {
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(1500).ConfigureAwait(false);
+            try
+            {
+                if (!LibraryMaintenance.Repair(App.Library))
+                    return;
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (RootFrame.Content is Views.LibraryPage page)
+                        page.ReloadExternal();
+                });
+            }
+            catch
+            {
+            }
+        });
+    }
 
     private void StartBackgroundSilentScan()
     {

@@ -29,7 +29,9 @@ public partial class App : Application
         Directory.CreateDirectory(root);
         Library = new LibraryRepository(Path.Combine(root, "library.db"));
         Library.Initialize();
-        LibraryMaintenance.Repair(Library);
+        // Repair runs deferred after the first frame (see MainWindow): it
+        // re-reads the whole library a few times and can read every Steam
+        // manifest, which is exactly the cold-start cost we must not block on.
         Scanner = new ScanService();
         Launcher = new LaunchService(Library);
         Metadata = new SteamMetadataClient(Path.Combine(root, "covers"));

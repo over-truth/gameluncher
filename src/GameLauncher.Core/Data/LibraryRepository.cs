@@ -95,22 +95,24 @@ public sealed class LibraryRepository
                 );
                 """;
             command.ExecuteNonQuery();
-            EnsureColumn(connection, "games", "folder", "TEXT");
-            EnsureColumn(connection, "games", "summary", "TEXT");
-            EnsureColumn(connection, "games", "is_hidden", "INTEGER NOT NULL DEFAULT 0");
-            EnsureColumn(connection, "games", "logo_path", "TEXT");
-            EnsureColumn(connection, "games", "play_status", "INTEGER NOT NULL DEFAULT 0");
-            EnsureColumn(connection, "games", "progress_note", "TEXT");
-            EnsureColumn(connection, "games", "tags", "TEXT");
-            EnsureColumn(connection, "games", "save_path", "TEXT");
-            EnsureColumn(connection, "games", "auto_backup_saves", "INTEGER NOT NULL DEFAULT 0");
-            EnsureColumn(connection, "games", "metadata_locked", "INTEGER NOT NULL DEFAULT 0");
-            EnsureColumn(connection, "games", "bgm_path", "TEXT");
-            EnsureColumn(connection, "games", "screenshots_path", "TEXT");
-            EnsureColumn(connection, "games", "disk_size_bytes", "INTEGER NOT NULL DEFAULT 0");
-            EnsureColumn(connection, "games", "disk_size_updated_at", "TEXT");
-            EnsureColumn(connection, "launch_profiles", "pre_launch_command", "TEXT");
-            EnsureColumn(connection, "launch_profiles", "post_exit_command", "TEXT");
+            EnsureColumns(connection, "games",
+                ("folder", "TEXT"),
+                ("summary", "TEXT"),
+                ("is_hidden", "INTEGER NOT NULL DEFAULT 0"),
+                ("logo_path", "TEXT"),
+                ("play_status", "INTEGER NOT NULL DEFAULT 0"),
+                ("progress_note", "TEXT"),
+                ("tags", "TEXT"),
+                ("save_path", "TEXT"),
+                ("auto_backup_saves", "INTEGER NOT NULL DEFAULT 0"),
+                ("metadata_locked", "INTEGER NOT NULL DEFAULT 0"),
+                ("bgm_path", "TEXT"),
+                ("screenshots_path", "TEXT"),
+                ("disk_size_bytes", "INTEGER NOT NULL DEFAULT 0"),
+                ("disk_size_updated_at", "TEXT"));
+            EnsureColumns(connection, "launch_profiles",
+                ("pre_launch_command", "TEXT"),
+                ("post_exit_command", "TEXT"));
             MigrateGenres(connection);
         }
     }
@@ -1331,21 +1333,27 @@ public sealed class LibraryRepository
         };
     }
 
-    private static void EnsureColumn(SqliteConnection connection, string table, string column, string type)
+    // One PRAGMA table_info per table instead of one per column: this runs on
+    // every startup, when SQLite and the schema pages may still be cold.
+    private static void EnsureColumns(SqliteConnection connection, string table, params (string Column, string Type)[] columns)
     {
-        using var info = connection.CreateCommand();
-        info.CommandText = $"PRAGMA table_info({table})";
-        using var reader = info.ExecuteReader();
-        while (reader.Read())
+        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var info = connection.CreateCommand())
         {
-            if (reader.GetString(1).Equals(column, StringComparison.OrdinalIgnoreCase))
-                return;
+            info.CommandText = $"PRAGMA table_info({table})";
+            using var reader = info.ExecuteReader();
+            while (reader.Read())
+                existing.Add(reader.GetString(1));
         }
 
-        reader.Close();
-        using var alter = connection.CreateCommand();
-        alter.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} {type}";
-        alter.ExecuteNonQuery();
+        foreach (var (column, type) in columns)
+        {
+            if (existing.Contains(column))
+                continue;
+            using var alter = connection.CreateCommand();
+            alter.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} {type}";
+            alter.ExecuteNonQuery();
+        }
     }
 
     private static string? OptionalString(SqliteDataReader reader, string name)

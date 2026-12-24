@@ -28,6 +28,16 @@ public sealed class GameItemViewModel : Observable
     private LaunchState _state;
     private double _cardWidth = 168;
     private double _coverHeight = 240;
+    private ImageSource? _cover;
+    private ImageSource? _hero;
+    private ImageSource? _logo;
+    private bool _coverLoaded;
+    private bool _heroLoaded;
+    private bool _logoLoaded;
+    private bool _portrait;
+    private bool _portraitKnown;
+    private bool _isPresent;
+    private bool _presenceKnown;
 
     public GameItemViewModel(GameRecord record)
     {
@@ -37,7 +47,8 @@ public sealed class GameItemViewModel : Observable
             hash = unchecked(hash * 31 + ch);
         var color = Palette[Math.Abs(hash) % Palette.Length];
         Placeholder = new SolidColorBrush(color);
-        LoadImages();
+        // Images load lazily on first use: creating BitmapImages for every game
+        // up front makes WinUI decode all covers/heroes during startup.
     }
 
     public GameRecord Record => _record;
@@ -81,13 +92,65 @@ public sealed class GameItemViewModel : Observable
 
     public string ContinueMeta => IsRunning ? StateBadge : Labels.LastPlayed(_record.LastPlayedAt);
     public string StateBadge => _state == LaunchState.Starting ? "正在启动" : "正在运行";
-    public ImageSource? Cover { get; private set; }
-    public ImageSource? Hero { get; private set; }
-    public ImageSource? Logo { get; private set; }
+    public ImageSource? Cover
+    {
+        get
+        {
+            if (!_coverLoaded)
+            {
+                _cover = Load(_record.CoverPath, 480);
+                _coverLoaded = true;
+            }
+
+            return _cover;
+        }
+    }
+
+    public ImageSource? Hero
+    {
+        get
+        {
+            if (!_heroLoaded)
+            {
+                _hero = Load(_record.HeroPath ?? _record.CoverPath, 1280);
+                _heroLoaded = true;
+            }
+
+            return _hero;
+        }
+    }
+
+    public ImageSource? Logo
+    {
+        get
+        {
+            if (!_logoLoaded)
+            {
+                _logo = Load(_record.LogoPath, 640);
+                _logoLoaded = true;
+            }
+
+            return _logo;
+        }
+    }
+
     public bool HasLogo => Logo is not null;
     public Visibility LogoVisibility => HasLogo ? Visibility.Visible : Visibility.Collapsed;
     public Visibility TitleVisibility => HasLogo ? Visibility.Collapsed : Visibility.Visible;
-    public Stretch CoverStretch { get; private set; } = Stretch.UniformToFill;
+
+    public Stretch CoverStretch
+    {
+        get
+        {
+            if (!_portraitKnown)
+            {
+                _portrait = ImageSize.IsPortrait(_record.CoverPath);
+                _portraitKnown = true;
+            }
+
+            return _portrait ? Stretch.UniformToFill : Stretch.Uniform;
+        }
+    }
     public double CardWidth
     {
         get => _cardWidth;
@@ -123,7 +186,21 @@ public sealed class GameItemViewModel : Observable
     public Visibility PortraitVisibility => Cover is not null && CoverStretch == Stretch.UniformToFill ? Visibility.Visible : Visibility.Collapsed;
     public Visibility WideVisibility => Cover is not null && CoverStretch != Stretch.UniformToFill ? Visibility.Visible : Visibility.Collapsed;
     public Visibility SummaryVisibility => Summary is null ? Visibility.Collapsed : Visibility.Visible;
-    public bool IsMissing => !InstallStatus.IsPresent(_record);
+    // Cached: bindings query IsMissing many times per refresh, and each
+    // uncached check is a synchronous File.Exists on the UI thread.
+    public bool IsMissing
+    {
+        get
+        {
+            if (!_presenceKnown)
+            {
+                _isPresent = InstallStatus.IsPresent(_record);
+                _presenceKnown = true;
+            }
+
+            return !_isPresent;
+        }
+    }
     public Visibility MissingVisibility => IsMissing ? Visibility.Visible : Visibility.Collapsed;
     public Visibility RunningVisibility => IsRunning ? Visibility.Visible : Visibility.Collapsed;
     public string PlayGlyph => _state switch
@@ -174,7 +251,14 @@ public sealed class GameItemViewModel : Observable
     public void Refresh(GameRecord record)
     {
         _record = record;
-        LoadImages();
+        _cover = null;
+        _hero = null;
+        _logo = null;
+        _coverLoaded = false;
+        _heroLoaded = false;
+        _logoLoaded = false;
+        _portraitKnown = false;
+        _presenceKnown = false;
         OnPropertyChanged(nameof(Title));
         OnPropertyChanged(nameof(Initial));
         OnPropertyChanged(nameof(PlatformLabel));
@@ -215,14 +299,6 @@ public sealed class GameItemViewModel : Observable
         OnPropertyChanged(nameof(IsRunning));
         OnPropertyChanged(nameof(State));
         OnPropertyChanged(nameof(StateBadge));
-    }
-
-    private void LoadImages()
-    {
-        Cover = Load(_record.CoverPath, 480);
-        Hero = Load(_record.HeroPath ?? _record.CoverPath, 1280);
-        Logo = Load(_record.LogoPath, 640);
-        CoverStretch = ImageSize.IsPortrait(_record.CoverPath) ? Stretch.UniformToFill : Stretch.Uniform;
     }
 
     private static BitmapImage? Load(string? path, int decodeWidth)

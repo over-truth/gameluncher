@@ -19,6 +19,8 @@
     <GenerateAppxPackageOnBuild>false</GenerateAppxPackageOnBuild>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <!-- Pre-JIT published assemblies so cold starts skip most JIT work. -->
+    <PublishReadyToRun>true</PublishReadyToRun>
     <ApplicationIcon>Assets\Youxia.ico</ApplicationIcon>
   </PropertyGroup>
 

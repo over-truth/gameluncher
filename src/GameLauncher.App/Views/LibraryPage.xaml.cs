@@ -478,10 +478,27 @@ public sealed partial class LibraryPage : Page
         _enrich?.Cancel();
         _enrich = new CancellationTokenSource();
         var token = _enrich.Token;
-        _ = App.Metadata.EnrichAsync(App.Library, _all.Select(item => item.Record).ToList(), record =>
+        // Enrichment runs synchronously until its first await, so starting it
+        // here would block the UI thread (per-game cover file probing) during
+        // startup. Let the first paint land, then fill in missing metadata.
+        // Snapshot the records now, on the UI thread, before the delay.
+        var records = _all.Select(item => item.Record).ToList();
+        _ = EnrichDelayedAsync(token, records);
+    }
+
+    private async Task EnrichDelayedAsync(CancellationToken token, List<GameRecord> records)
+    {
+        try
         {
-            DispatcherQueue.TryEnqueue(() => ApplyRecord(record));
-        }, token);
+            await Task.Delay(2000, token).ConfigureAwait(false);
+            await App.Metadata.EnrichAsync(App.Library, records, record =>
+            {
+                DispatcherQueue.TryEnqueue(() => ApplyRecord(record));
+            }, token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+        }
     }
 
     private void ApplyRecord(GameRecord record)
