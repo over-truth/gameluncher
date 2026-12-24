@@ -1,5 +1,6 @@
 using GameLauncher;
 using GameLauncher.Core.Models;
+using GameLauncher.Theming;
 using GameLauncher.Core.Storage;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -13,10 +14,8 @@ namespace GameLauncher.Views;
 
 public sealed partial class StoragePage : Page
 {
-    private static readonly Color TrackColor = Color.FromArgb(255, 29, 34, 45);
-    private static readonly Color ThumbColor = Color.FromArgb(255, 36, 44, 60);
-
     private CancellationTokenSource? _scan;
+    private bool _themeHooked;
     private bool _busy;
     private Guid? _firstMissingArtId;
 
@@ -26,14 +25,28 @@ public sealed partial class StoragePage : Page
         Loaded += (_, _) => OnLoaded();
         Unloaded += (_, _) =>
         {
+            if (ThemeService.Current is { } theme && _themeHooked)
+            {
+                theme.Changed -= OnThemeChanged;
+                _themeHooked = false;
+            }
+
             _scan?.Cancel();
             _scan?.Dispose();
             _scan = null;
         };
     }
 
+    private void OnThemeChanged() => Refresh();
+
     private void OnLoaded()
     {
+        if (ThemeService.Current is { } theme && !_themeHooked)
+        {
+            theme.Changed += OnThemeChanged;
+            _themeHooked = true;
+        }
+
         var report = StorageRadarService.BuildReport(App.Library);
         Render(report, LibraryHealthService.Analyze(App.Library));
 
@@ -137,8 +150,8 @@ public sealed partial class StoragePage : Page
         {
             var card = new Border
             {
-                Background = new SolidColorBrush(Color.FromArgb(255, 20, 24, 32)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(255, 36, 40, 51)),
+                Background = (Brush)Application.Current.Resources["PanelBrush"],
+                BorderBrush = (Brush)Application.Current.Resources["BorderSubtleBrush"],
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(12),
                 Padding = new Thickness(18, 16, 18, 16),
@@ -183,7 +196,7 @@ public sealed partial class StoragePage : Page
             {
                 Text = $"游戏占用 {Labels.FormatBytes(drive.GamesBytes)} · {drive.GameCount} 款",
                 FontSize = 12,
-                Foreground = Resource("GoldBrush"),
+                Foreground = Resource("AccentBrush"),
             });
             var shareOfGames = drive.GamesBytes * 100.0 / totalGames;
             gameLine.Children.Add(new TextBlock
@@ -194,7 +207,7 @@ public sealed partial class StoragePage : Page
                 HorizontalAlignment = HorizontalAlignment.Right,
             });
             stack.Children.Add(gameLine);
-            stack.Children.Add(MakeBar(share, Resource("GoldBrush")));
+            stack.Children.Add(MakeBar(share, Resource("AccentBrush")));
 
             card.Child = stack;
             DrivesPanel.Children.Add(card);
@@ -207,7 +220,7 @@ public sealed partial class StoragePage : Page
         Maximum = 100,
         Value = Math.Max(0, Math.Min(100, percent)),
         Foreground = foreground,
-        Background = new SolidColorBrush(TrackColor),
+        Background = new SolidColorBrush(ThemeService.Current!.GetColor("PanelElevated")),
         Height = 6,
         CornerRadius = new CornerRadius(3),
     };
@@ -270,7 +283,7 @@ public sealed partial class StoragePage : Page
             {
                 Text = Labels.FormatBytes(entry.Bytes),
                 FontSize = 13,
-                Foreground = Resource("GoldBrush"),
+                Foreground = Resource("AccentBrush"),
                 VerticalAlignment = VerticalAlignment.Center,
             };
             Grid.SetColumn(size, 2);
@@ -332,7 +345,7 @@ public sealed partial class StoragePage : Page
             {
                 Text = Labels.FormatBytes(entry.Bytes),
                 FontSize = 12,
-                Foreground = Resource("GoldBrush"),
+                Foreground = Resource("AccentBrush"),
                 VerticalAlignment = VerticalAlignment.Center,
             };
             Grid.SetColumn(size, 1);
@@ -368,8 +381,8 @@ public sealed partial class StoragePage : Page
         {
             var card = new Border
             {
-                Background = new SolidColorBrush(Color.FromArgb(255, 24, 29, 39)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(255, 44, 51, 66)),
+                Background = (Brush)Application.Current.Resources["PanelElevatedBrush"],
+                BorderBrush = (Brush)Application.Current.Resources["BorderStrongBrush"],
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(10),
                 Padding = new Thickness(14, 12, 14, 12),
@@ -389,7 +402,7 @@ public sealed partial class StoragePage : Page
             {
                 Text = $"建议保留：{Labels.PlatformName(primary.Platform)} · {Labels.PlayTime(primary.PlayTimeSeconds)} · {primary.Title}",
                 FontSize = 12,
-                Foreground = Resource("GoldBrush"),
+                Foreground = Resource("AccentBrush"),
                 TextTrimming = TextTrimming.CharacterEllipsis,
             });
 
@@ -615,7 +628,7 @@ public sealed partial class StoragePage : Page
             Width = width,
             Height = height,
             CornerRadius = new CornerRadius(6),
-            Background = new SolidColorBrush(ThumbColor),
+            Background = new SolidColorBrush(ThemeService.Current!.GetColor("Thumb")),
         };
         if (!string.IsNullOrWhiteSpace(game.CoverPath) && File.Exists(game.CoverPath))
         {

@@ -48,7 +48,11 @@ public sealed partial class CoverCard : UserControl
         return null;
     }
 
-    private void OnEntered(object sender, PointerRoutedEventArgs e) => Animate(1.045, -8);
+    private void OnEntered(object sender, PointerRoutedEventArgs e)
+    {
+        var motion = GameLauncher.Theming.ThemeService.Current?.ActiveSkin.Motion ?? 1.0;
+        Animate(1.0 + 0.045 * motion, -8 * motion);
+    }
 
     private void OnExited(object sender, PointerRoutedEventArgs e) => Animate(1, 0);
 

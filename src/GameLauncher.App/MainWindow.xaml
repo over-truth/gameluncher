@@ -16,6 +16,28 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
+        <!-- User Wallpaper (below everything; pages are transparent) -->
+        <Image
+            x:Name="WallpaperImage"
+            Grid.RowSpan="2"
+            Stretch="UniformToFill"
+            Visibility="Collapsed"
+            IsHitTestVisible="False" />
+        <Border
+            x:Name="WallpaperDimLayer"
+            Grid.RowSpan="2"
+            Background="{StaticResource BgBrush}"
+            Opacity="0.72"
+            Visibility="Collapsed"
+            IsHitTestVisible="False" />
+        <Border
+            x:Name="PatternLayer"
+            Grid.RowSpan="2"
+            Background="{StaticResource PatternBrush}"
+            Opacity="0.6"
+            Visibility="Collapsed"
+            IsHitTestVisible="False" />
+
         <!-- Custom Title Bar -->
         <Grid x:Name="DragRegion">
             <StackPanel Orientation="Horizontal" Margin="16,0,0,0" Spacing="8" VerticalAlignment="Center">
@@ -28,7 +50,7 @@
                 <TextBlock
                     Text="·  Ctrl+K 快启  ·  F11 全屏大屏"
                     VerticalAlignment="Center"
-                    Foreground="#FF5E6576"
+                    Foreground="{StaticResource FaintBrush}"
                     FontSize="11"
                     Margin="6,0,0,0" />
             </StackPanel>
@@ -42,11 +64,11 @@
             </Grid.ColumnDefinitions>
 
             <!-- Left Nav Rail -->
-            <Border x:Name="NavRailBorder" Background="#F0141820" BorderBrush="#FF242833" BorderThickness="0,0,1,0" Padding="10,8">
+            <Border x:Name="NavRailBorder" Background="{StaticResource NavRailBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,0,1,0" Padding="10,8">
                 <Grid>
                     <StackPanel Spacing="8" VerticalAlignment="Top">
-                        <Border Width="36" Height="36" CornerRadius="10" Background="{StaticResource GoldBrush}" HorizontalAlignment="Center" Margin="0,8,0,12">
-                            <FontIcon Glyph="&#xE768;" Foreground="#FF1A1206" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        <Border Width="36" Height="36" CornerRadius="{ThemeResource ButtonRadius}" Background="{StaticResource AccentBrush}" HorizontalAlignment="Center" Margin="0,8,0,12">
+                            <FontIcon Glyph="&#xE768;" Foreground="{StaticResource OnAccentBrush}" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <Button x:Name="LibraryButton" Style="{StaticResource NavButton}" Click="ShowLibrary">
                             <StackPanel Spacing="4">
@@ -83,13 +105,13 @@
                                 Height="18"
                                 Padding="4,0"
                                 CornerRadius="9"
-                                Background="{StaticResource GoldBrush}"
+                                Background="{StaticResource AccentBrush}"
                                 IsHitTestVisible="False">
                                 <TextBlock
                                     x:Name="ScanBadgeText"
                                     FontSize="10"
                                     FontWeight="Bold"
-                                    Foreground="#FF1A1206"
+                                    Foreground="{StaticResource OnAccentBrush}"
                                     HorizontalAlignment="Center"
                                     VerticalAlignment="Center" />
                             </Border>
@@ -97,6 +119,12 @@
                     </StackPanel>
 
                     <StackPanel Spacing="6" VerticalAlignment="Bottom" Margin="0,0,0,4">
+                        <Button x:Name="SettingsButton" Style="{StaticResource NavButton}" Padding="0,8" Click="ShowSettings" ToolTipService.ToolTip="设置 · 外观皮肤">
+                            <StackPanel Spacing="3">
+                                <FontIcon x:Name="SettingsNavIcon" Glyph="&#xE713;" FontSize="15" HorizontalAlignment="Center" />
+                                <TextBlock x:Name="SettingsNavText" Text="设置" HorizontalAlignment="Center" FontSize="11" />
+                            </StackPanel>
+                        </Button>
                         <Button x:Name="MusicButton" Style="{StaticResource NavButton}" Padding="0,8" Click="OnToggleMusicMute" RightTapped="OnMusicRightTapped" ToolTipService.ToolTip="氛围音乐开关（右键调音量）">
                             <StackPanel Spacing="3">
                                 <FontIcon x:Name="MusicIcon" Glyph="&#xE767;" FontSize="15" HorizontalAlignment="Center" Foreground="{StaticResource MuteBrush}" />
@@ -111,7 +139,7 @@
                         </Button>
                         <Button Style="{StaticResource NavButton}" Padding="0,8" Click="OnQuickPaletteClick" ToolTipService.ToolTip="命令面板 (Ctrl+K / Alt+Space)">
                             <StackPanel Spacing="3">
-                                <FontIcon Glyph="&#xE945;" FontSize="15" HorizontalAlignment="Center" Foreground="{StaticResource GoldBrush}" />
+                                <FontIcon Glyph="&#xE945;" FontSize="15" HorizontalAlignment="Center" Foreground="{StaticResource AccentBrush}" />
                                 <TextBlock Text="快启" HorizontalAlignment="Center" FontSize="11" Foreground="{StaticResource MuteBrush}" />
                             </StackPanel>
                         </Button>
@@ -136,13 +164,13 @@
             HorizontalAlignment="Right"
             VerticalAlignment="Top"
             Margin="0,12,24,0"
-            Background="#FA161B25"
-            BorderBrush="{StaticResource GoldBrush}"
+            Background="{StaticResource PanelOverlayBrush}"
+            BorderBrush="{StaticResource AccentBrush}"
             BorderThickness="1"
-            CornerRadius="12"
+            CornerRadius="{ThemeResource PanelRadius}"
             Padding="14,10">
             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                <FontIcon Glyph="&#xE7BA;" FontSize="14" Foreground="{StaticResource GoldBrush}" VerticalAlignment="Center" />
+                <FontIcon Glyph="&#xE7BA;" FontSize="14" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" />
                 <TextBlock x:Name="NewGamesText" FontSize="13" VerticalAlignment="Center" />
                 <Button Content="一键入库" Style="{StaticResource PrimaryButton}" Padding="10,5" FontSize="12" Click="OnImportSilentFound" />
                 <Button Content="忽略" Style="{StaticResource QuietButton}" Padding="8,5" FontSize="12" Click="OnDismissSilentFound" />
@@ -157,13 +185,13 @@
             HorizontalAlignment="Center"
             VerticalAlignment="Bottom"
             Margin="0,0,0,12"
-            Background="#E612161F"
-            BorderBrush="#FF2E3546"
+            Background="{StaticResource PanelOverlayBrush}"
+            BorderBrush="{StaticResource BorderStrongBrush}"
             BorderThickness="1"
             CornerRadius="18"
             Padding="16,6">
             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                <FontIcon Glyph="&#xE7FC;" FontSize="14" Foreground="{StaticResource GoldBrush}" />
+                <FontIcon Glyph="&#xE7FC;" FontSize="14" Foreground="{StaticResource AccentBrush}" />
                 <TextBlock x:Name="GamepadHudText" FontSize="12" Foreground="{StaticResource InkBrush}" />
                 <Button x:Name="ExitFullscreenHudButton" Content="退出全屏 (F11)" Style="{StaticResource QuietButton}" Padding="8,2" FontSize="11" Visibility="Collapsed" Click="OnToggleFullscreenClick" />
             </StackPanel>
@@ -178,15 +206,15 @@
             VerticalAlignment="Bottom"
             Margin="0,0,0,52"
             MaxWidth="720"
-            Background="#FA161B25"
-            BorderBrush="{StaticResource GoldBrush}"
+            Background="{StaticResource PanelOverlayBrush}"
+            BorderBrush="{StaticResource AccentBrush}"
             BorderThickness="1"
-            CornerRadius="14"
+            CornerRadius="{ThemeResource PanelRadius}"
             Padding="18,14">
             <StackPanel Spacing="10">
                 <Grid ColumnSpacing="12">
                     <StackPanel Spacing="2">
-                        <TextBlock x:Name="PostSessionTitle" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource GoldBrush}" />
+                        <TextBlock x:Name="PostSessionTitle" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" />
                         <TextBlock x:Name="PostSessionSub" FontSize="12" Foreground="{StaticResource MuteBrush}" Visibility="Collapsed" />
                     </StackPanel>
                     <Button Content="忽略" Style="{StaticResource QuietButton}" Padding="10,4" FontSize="12" HorizontalAlignment="Right" VerticalAlignment="Top" Click="OnDismissPostSession" />
@@ -212,21 +240,21 @@
             Grid.RowSpan="2"
             Visibility="Collapsed"
             Opacity="0"
-            Background="#FF080A0F">
+            Background="{StaticResource BgDeepBrush}">
             <Image x:Name="SplashHeroImage" Stretch="UniformToFill" Opacity="0.38" />
-            <Ellipse Width="900" Height="900" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" Opacity="0.45">
+            <Ellipse x:Name="SplashGlowEllipse" Width="900" Height="900" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" Opacity="0.45">
                 <Ellipse.Fill>
                     <RadialGradientBrush Center="0.5,0.5" RadiusX="0.55" RadiusY="0.55">
                         <GradientStop x:Name="SplashAmbientStop" Color="#FFE7B15A" Offset="0" />
-                        <GradientStop Color="#00080A0F" Offset="1" />
+                        <GradientStop x:Name="SplashGlowFadeStop" Color="#00080A0F" Offset="1" />
                     </RadialGradientBrush>
                 </Ellipse.Fill>
             </Ellipse>
             <Border IsHitTestVisible="False">
                 <Border.Background>
                     <RadialGradientBrush Center="0.5,0.5" RadiusX="0.8" RadiusY="0.8">
-                        <GradientStop Color="#33080A0F" Offset="0" />
-                        <GradientStop Color="#F0080A0F" Offset="1" />
+                        <GradientStop x:Name="SplashVignetteTopStop" Color="#33080A0F" Offset="0" />
+                        <GradientStop x:Name="SplashVignetteBottomStop" Color="#F0080A0F" Offset="1" />
                     </RadialGradientBrush>
                 </Border.Background>
             </Border>
@@ -237,7 +265,7 @@
                     IsIndeterminate="True"
                     Width="280"
                     Height="4"
-                    Foreground="{StaticResource GoldBrush}"
+                    Foreground="{StaticResource AccentBrush}"
                     Background="#33FFFFFF"
                     HorizontalAlignment="Center" />
                 <TextBlock x:Name="SplashSubtitleText" Text="正在唤醒游戏进程，检测到窗口后自动开始计时…" FontSize="13" Foreground="{StaticResource MuteBrush}" HorizontalAlignment="Center" />
@@ -250,19 +278,19 @@
             x:Name="DropOverlay"
             Grid.RowSpan="2"
             Visibility="Collapsed"
-            Background="#CC0B0D12"
+            Background="{StaticResource BgAlphaBrush}"
             IsHitTestVisible="False">
             <Border
                 Width="440"
                 Height="170"
                 HorizontalAlignment="Center"
                 VerticalAlignment="Center"
-                Background="#FF141820"
-                BorderBrush="{StaticResource GoldBrush}"
+                Background="{StaticResource PanelBrush}"
+                BorderBrush="{StaticResource AccentBrush}"
                 BorderThickness="2"
-                CornerRadius="16">
+                CornerRadius="{ThemeResource PanelRadius}">
                 <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="10">
-                    <FontIcon Glyph="&#xE896;" FontSize="36" Foreground="{StaticResource GoldBrush}" HorizontalAlignment="Center" />
+                    <FontIcon Glyph="&#xE896;" FontSize="36" Foreground="{StaticResource AccentBrush}" HorizontalAlignment="Center" />
                     <TextBlock Text="松开鼠标，直接加入游戏库" FontSize="20" FontFamily="Segoe UI Variable Display" HorizontalAlignment="Center" />
                     <TextBlock Text="支持 .exe 可执行文件或桌面 .lnk 快捷方式" FontSize="12" Foreground="{StaticResource MuteBrush}" HorizontalAlignment="Center" />
                 </StackPanel>
@@ -274,7 +302,7 @@
             x:Name="PaletteOverlay"
             Grid.RowSpan="2"
             Visibility="Collapsed"
-            Background="#B807090D"
+            Background="{StaticResource ScrimBrush}"
             PointerPressed="OnPaletteBackdropPressed">
             <Border
                 x:Name="PaletteCard"
@@ -283,10 +311,10 @@
                 Margin="0,84,0,0"
                 VerticalAlignment="Top"
                 HorizontalAlignment="Center"
-                Background="#FF141820"
-                BorderBrush="#FF363E52"
+                Background="{StaticResource PanelBrush}"
+                BorderBrush="{StaticResource BorderStrongBrush}"
                 BorderThickness="1"
-                CornerRadius="14"
+                CornerRadius="{ThemeResource PanelRadius}"
                 Padding="16"
                 PointerPressed="OnPaletteCardPressed">
                 <Grid RowSpacing="10">

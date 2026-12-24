@@ -3,6 +3,7 @@ using GameLauncher.Core.Launching;
 using GameLauncher.Core.Metadata;
 using GameLauncher.Core.Saves;
 using GameLauncher.Core.Scanning;
+using GameLauncher.Theming;
 using Microsoft.UI.Xaml;
 
 namespace GameLauncher;
@@ -16,6 +17,7 @@ public partial class App : Application
     public static SteamMetadataClient Metadata { get; private set; } = null!;
     public static SaveBackupService Saves { get; private set; } = null!;
     public static AmbientMusicService Music { get; private set; } = null!;
+    public static ThemeService Theme { get; private set; } = null!;
 
     public App()
     {
@@ -27,6 +29,8 @@ public partial class App : Application
 
         var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GameLauncher");
         Directory.CreateDirectory(root);
+        // Theme applies before the first window so the persisted skin never flashes the default gold.
+        Theme = new ThemeService(root);
         Library = new LibraryRepository(Path.Combine(root, "library.db"));
         Library.Initialize();
         // Repair runs deferred after the first frame (see MainWindow): it
@@ -41,6 +45,9 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
+        // First theme application must wait until here: touching
+        // Application.Current.Resources inside the App constructor crashes WinUI.
+        Theme.Initialize();
         var window = new MainWindow();
         Window = window;
         window.Activate();

@@ -44,7 +44,7 @@
                 <TextBlock Text="游戏库" FontSize="28" FontFamily="Segoe UI Variable Display" />
                 <StackPanel Orientation="Horizontal" Spacing="10">
                     <TextBlock x:Name="CountText" Foreground="{StaticResource MuteBrush}" FontSize="13" />
-                    <TextBlock x:Name="HintText" FontSize="12" Foreground="{StaticResource GoldBrush}" Visibility="Collapsed" />
+                    <TextBlock x:Name="HintText" FontSize="12" Foreground="{StaticResource AccentBrush}" Visibility="Collapsed" />
                 </StackPanel>
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" HorizontalAlignment="Right">
@@ -96,9 +96,9 @@
                         <Border
                             Width="258"
                             Height="66"
-                            CornerRadius="10"
-                            Background="#B3141820"
-                            BorderBrush="#FF242833"
+                            CornerRadius="{ThemeResource PanelRadius}"
+                            Background="{StaticResource PanelAlphaBrush}"
+                            BorderBrush="{StaticResource BorderSubtleBrush}"
                             BorderThickness="1"
                             Padding="6"
                             DoubleTapped="OnContinueDoubleTapped">
@@ -129,7 +129,7 @@
                                     Height="32"
                                     VerticalAlignment="Center"
                                     ToolTipService.ToolTip="直接启动">
-                                    <FontIcon Glyph="{x:Bind PlayGlyph, Mode=OneWay}" FontSize="12" Foreground="#FF1A1206" />
+                                    <FontIcon Glyph="{x:Bind PlayGlyph, Mode=OneWay}" FontSize="12" Foreground="{StaticResource OnAccentBrush}" />
                                 </Button>
                             </Grid>
                         </Border>
@@ -144,19 +144,19 @@
             <Grid x:Name="HallView" Visibility="Collapsed">
                 <Image x:Name="BackdropBack" Stretch="UniformToFill" Opacity="0" />
                 <Image x:Name="BackdropFront" Stretch="UniformToFill" Opacity="0" />
-                <Ellipse Width="780" Height="780" Margin="-200,-260,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False" Opacity="0.42">
+                <Ellipse x:Name="HallGlowEllipse" Width="780" Height="780" Margin="-200,-260,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False" Opacity="0.42">
                     <Ellipse.Fill>
                         <RadialGradientBrush Center="0.4,0.4" RadiusX="0.65" RadiusY="0.65">
                             <GradientStop x:Name="AmbientGlowStop" Color="#FFE7B15A" Offset="0" />
-                            <GradientStop Color="#000B0D12" Offset="1" />
+                            <GradientStop x:Name="GlowFadeStop" Color="#000B0D12" Offset="1" />
                         </RadialGradientBrush>
                     </Ellipse.Fill>
                 </Ellipse>
                 <Border IsHitTestVisible="False">
                     <Border.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#590B0D12" Offset="0" />
-                            <GradientStop Color="#F20B0D12" Offset="1" />
+                            <GradientStop x:Name="HallFadeTopStop" Color="#590B0D12" Offset="0" />
+                            <GradientStop x:Name="HallFadeBottomStop" Color="#F20B0D12" Offset="1" />
                         </LinearGradientBrush>
                     </Border.Background>
                 </Border>
@@ -181,7 +181,7 @@
                             <StackPanel x:Name="HeroBadgesPanel" Orientation="Horizontal" Spacing="8" />
 
                             <TextBlock x:Name="HeroMeta" Foreground="{StaticResource MuteBrush}" TextWrapping="Wrap" />
-                            <TextBlock x:Name="HeroSession" Foreground="{StaticResource GoldBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
+                            <TextBlock x:Name="HeroSession" Foreground="{StaticResource AccentBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
                             <TextBlock x:Name="HeroSummary" TextWrapping="Wrap" MaxLines="2" Opacity="0.88" />
 
                             <!-- "Where I Left Off" Inline Progress Note -->
@@ -190,13 +190,13 @@
                                     x:Name="HeroNoteButton"
                                     Click="OnBeginEditHeroNote"
                                     HorizontalAlignment="Left"
-                                    Background="#B8141820"
-                                    BorderBrush="#FF2C3342"
+                                    Background="{StaticResource PanelAlphaBrush}"
+                                    BorderBrush="{StaticResource BorderStrongBrush}"
                                     BorderThickness="1"
                                     CornerRadius="8"
                                     Padding="12,7">
                                     <StackPanel Orientation="Horizontal" Spacing="8">
-                                        <FontIcon Glyph="&#xE70B;" FontSize="12" Foreground="{StaticResource GoldBrush}" />
+                                        <FontIcon Glyph="&#xE70B;" FontSize="12" Foreground="{StaticResource AccentBrush}" />
                                         <TextBlock x:Name="HeroNoteText" FontSize="13" TextWrapping="Wrap" MaxLines="2" />
                                     </StackPanel>
                                 </Button>
@@ -284,8 +284,8 @@
                 Width="430"
                 HorizontalAlignment="Right"
                 Visibility="Collapsed"
-                Background="#F5141820"
-                BorderBrush="#FF242833"
+                Background="{StaticResource PanelOverlayBrush}"
+                BorderBrush="{StaticResource BorderSubtleBrush}"
                 BorderThickness="1,0,0,0"
                 Padding="22,16">
                 <Grid RowSpacing="12">
@@ -428,9 +428,9 @@
 
                             <!-- Tab 3: Save Time Machine -->
                             <StackPanel x:Name="SaveTabPanel" Spacing="14" Visibility="Collapsed">
-                                <Border Background="#FF181D27" BorderBrush="#FF293040" BorderThickness="1" CornerRadius="10" Padding="14">
+                                <Border Background="{StaticResource PanelElevatedBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="{ThemeResource PanelRadius}" Padding="14">
                                     <StackPanel Spacing="10">
-                                        <TextBlock Text="本地存档时光机" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource GoldBrush}" />
+                                        <TextBlock Text="本地存档时光机" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" />
                                         <TextBox x:Name="SavePathBox" Header="存档目录或单文件路径" PlaceholderText="点击下方选择本地存档位置" />
                                         <StackPanel Orientation="Horizontal" Spacing="8">
                                             <Button Content="选文件夹" Style="{StaticResource QuietButton}" Padding="10,6" Click="OnBrowseSaveFolder" />
@@ -442,7 +442,7 @@
                                             <Button Content="立即备份存档" Style="{StaticResource PrimaryButton}" Padding="14,7" Click="OnBackupNow" />
                                             <Button Content="打开备份目录" Style="{StaticResource QuietButton}" Padding="12,7" Click="OnOpenBackupsDir" />
                                         </StackPanel>
-                                        <TextBlock x:Name="SaveStatusText" FontSize="12" Foreground="{StaticResource GoldBrush}" Visibility="Collapsed" TextWrapping="Wrap" />
+                                        <TextBlock x:Name="SaveStatusText" FontSize="12" Foreground="{StaticResource AccentBrush}" Visibility="Collapsed" TextWrapping="Wrap" />
                                         <StackPanel x:Name="BackupsListPanel" Spacing="6" />
                                     </StackPanel>
                                 </Border>
@@ -451,9 +451,9 @@
                             <!-- Tab 4: Artwork, Ambient BGM & Screenshots -->
                             <StackPanel x:Name="MediaTabPanel" Spacing="14" Visibility="Collapsed">
                                 <!-- Custom Artwork & Metadata Rematch -->
-                                <Border Background="#FF181D27" BorderBrush="#FF293040" BorderThickness="1" CornerRadius="10" Padding="14">
+                                <Border Background="{StaticResource PanelElevatedBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="{ThemeResource PanelRadius}" Padding="14">
                                     <StackPanel Spacing="10">
-                                        <TextBlock Text="封面与元数据" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource GoldBrush}" />
+                                        <TextBlock Text="封面与元数据" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" />
                                         <Grid ColumnSpacing="6" RowSpacing="6">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
@@ -474,14 +474,14 @@
                                         </Grid>
                                         <Button Content="从 Steam 重新搜索并匹配元数据" HorizontalAlignment="Stretch" Style="{StaticResource PrimaryButton}" Click="OnRematchSteam" />
                                         <CheckBox x:Name="LockMetadataBox" Content="锁定元数据（自动补全不再覆盖）" Click="OnLockMetadataToggled" />
-                                        <TextBlock x:Name="ArtStatusText" FontSize="12" Foreground="{StaticResource GoldBrush}" Visibility="Collapsed" TextWrapping="Wrap" />
+                                        <TextBlock x:Name="ArtStatusText" FontSize="12" Foreground="{StaticResource AccentBrush}" Visibility="Collapsed" TextWrapping="Wrap" />
                                     </StackPanel>
                                 </Border>
 
                                 <!-- Ambient BGM -->
-                                <Border Background="#FF181D27" BorderBrush="#FF293040" BorderThickness="1" CornerRadius="10" Padding="14">
+                                <Border Background="{StaticResource PanelElevatedBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="{ThemeResource PanelRadius}" Padding="14">
                                     <StackPanel Spacing="10">
-                                        <TextBlock Text="展厅氛围音乐（BGM）" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource GoldBrush}" />
+                                        <TextBlock Text="展厅氛围音乐（BGM）" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" />
                                         <TextBlock x:Name="BgmTrackText" Text="未设置专属音乐（停留展厅时静默）" FontSize="12" Foreground="{StaticResource MuteBrush}" TextTrimming="CharacterEllipsis" />
                                         <StackPanel Orientation="Horizontal" Spacing="8">
                                             <Button Content="选择音频文件" Style="{StaticResource QuietButton}" Padding="10,6" Click="OnPickBgm" />
@@ -491,11 +491,11 @@
                                 </Border>
 
                                 <!-- Local Screenshot Gallery -->
-                                <Border Background="#FF181D27" BorderBrush="#FF293040" BorderThickness="1" CornerRadius="10" Padding="14">
+                                <Border Background="{StaticResource PanelElevatedBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="{ThemeResource PanelRadius}" Padding="14">
                                     <StackPanel Spacing="10">
                                         <Grid>
                                             <StackPanel Spacing="2">
-                                                <TextBlock Text="本地截图画廊" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource GoldBrush}" />
+                                                <TextBlock Text="本地截图画廊" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" />
                                                 <TextBlock x:Name="ScreenshotsSummaryText" Text="自动聚合 Steam 与系统游戏栏截图" FontSize="11" Foreground="{StaticResource MuteBrush}" />
                                             </StackPanel>
                                             <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" VerticalAlignment="Top">
@@ -514,7 +514,7 @@
             </Border>
 
             <!-- Screenshot Lightbox Overlay -->
-            <Grid x:Name="ScreenshotLightbox" Visibility="Collapsed" Background="#EB07090D">
+            <Grid x:Name="ScreenshotLightbox" Visibility="Collapsed" Background="{StaticResource ScrimBrush}">
                 <Grid Margin="36,24" RowSpacing="14">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -542,15 +542,15 @@
             </Grid>
 
             <!-- "今天玩什么" Random Picker Overlay -->
-            <Grid x:Name="RandomOverlay" Visibility="Collapsed" Background="#CC07090D">
+            <Grid x:Name="RandomOverlay" Visibility="Collapsed" Background="{StaticResource ScrimBrush}">
                 <Border
                     Width="560"
                     VerticalAlignment="Center"
                     HorizontalAlignment="Center"
-                    Background="#FF141820"
-                    BorderBrush="#FF343B4D"
+                    Background="{StaticResource PanelBrush}"
+                    BorderBrush="{StaticResource BorderStrongBrush}"
                     BorderThickness="1"
-                    CornerRadius="16"
+                    CornerRadius="{ThemeResource PanelRadius}"
                     Padding="28,24">
                     <StackPanel Spacing="18">
                         <Grid>
@@ -564,8 +564,8 @@
                         <StackPanel x:Name="RandomScopesPanel" Orientation="Horizontal" Spacing="8" />
 
                         <Border
-                            Background="#FF0C0F15"
-                            BorderBrush="#FFE7B15A"
+                            Background="{StaticResource BgBrush}"
+                            BorderBrush="{StaticResource AccentBrush}"
                             BorderThickness="1"
                             CornerRadius="12"
                             Padding="18"
@@ -576,8 +576,8 @@
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
                                 <Grid Width="120" Height="170">
-                                    <Border x:Name="RandomCoverPlaceholder" CornerRadius="10" Background="#FF242C3D" />
-                                    <Border CornerRadius="10">
+                                    <Border x:Name="RandomCoverPlaceholder" CornerRadius="{ThemeResource PanelRadius}" Background="{StaticResource ThumbBrush}" />
+                                    <Border CornerRadius="{ThemeResource PanelRadius}">
                                         <Border.Background>
                                             <ImageBrush x:Name="RandomCoverBrush" Stretch="UniformToFill" />
                                         </Border.Background>
@@ -586,7 +586,7 @@
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="8">
                                     <TextBlock x:Name="RandomPickedTitle" Text="点击下方开始抽签" FontSize="22" FontFamily="Segoe UI Variable Display" TextWrapping="Wrap" MaxLines="2" />
                                     <TextBlock x:Name="RandomPickedMeta" Foreground="{StaticResource MuteBrush}" FontSize="13" TextWrapping="Wrap" />
-                                    <TextBlock x:Name="RandomPickedNote" Foreground="{StaticResource GoldBrush}" FontSize="12" TextWrapping="Wrap" Visibility="Collapsed" />
+                                    <TextBlock x:Name="RandomPickedNote" Foreground="{StaticResource AccentBrush}" FontSize="12" TextWrapping="Wrap" Visibility="Collapsed" />
                                 </StackPanel>
                             </Grid>
                         </Border>

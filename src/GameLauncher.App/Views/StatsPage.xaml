@@ -15,13 +15,13 @@
                 <Border
                     HorizontalAlignment="Right"
                     VerticalAlignment="Center"
-                    Background="#FF181D27"
-                    BorderBrush="#FF2C3342"
+                    Background="{StaticResource PanelElevatedBrush}"
+                    BorderBrush="{StaticResource BorderStrongBrush}"
                     BorderThickness="1"
-                    CornerRadius="10"
+                    CornerRadius="{ThemeResource PanelRadius}"
                     Padding="16,10">
                     <StackPanel Spacing="2">
-                        <TextBlock x:Name="PersonaTitle" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource GoldBrush}" />
+                        <TextBlock x:Name="PersonaTitle" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" />
                         <TextBlock x:Name="PersonaDetail" FontSize="12" Foreground="{StaticResource MuteBrush}" />
                     </StackPanel>
                 </Border>
@@ -36,15 +36,15 @@
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
-                <Border Grid.Column="0" Background="#FF141820" BorderBrush="#FF242833" BorderThickness="1" CornerRadius="12" Padding="18,16">
+                <Border Grid.Column="0" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="{ThemeResource PanelRadius}" Padding="18,16">
                     <StackPanel Spacing="6">
                         <TextBlock Text="累计游玩" FontSize="12" Foreground="{StaticResource MuteBrush}" />
-                        <TextBlock x:Name="TotalTimeText" FontSize="26" FontFamily="Segoe UI Variable Display" Foreground="{StaticResource GoldBrush}" />
+                        <TextBlock x:Name="TotalTimeText" FontSize="26" FontFamily="Segoe UI Variable Display" Foreground="{StaticResource AccentBrush}" />
                         <TextBlock x:Name="TotalSessionsText" FontSize="12" Foreground="{StaticResource MuteBrush}" />
                     </StackPanel>
                 </Border>
 
-                <Border Grid.Column="1" Background="#FF141820" BorderBrush="#FF242833" BorderThickness="1" CornerRadius="12" Padding="18,16">
+                <Border Grid.Column="1" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="{ThemeResource PanelRadius}" Padding="18,16">
                     <StackPanel Spacing="6">
                         <TextBlock Text="本周游玩" FontSize="12" Foreground="{StaticResource MuteBrush}" />
                         <TextBlock x:Name="WeekTimeText" FontSize="26" FontFamily="Segoe UI Variable Display" />
@@ -52,7 +52,7 @@
                     </StackPanel>
                 </Border>
 
-                <Border Grid.Column="2" Background="#FF141820" BorderBrush="#FF242833" BorderThickness="1" CornerRadius="12" Padding="18,16">
+                <Border Grid.Column="2" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="{ThemeResource PanelRadius}" Padding="18,16">
                     <StackPanel Spacing="6">
                         <TextBlock Text="通关与进度" FontSize="12" Foreground="{StaticResource MuteBrush}" />
                         <TextBlock x:Name="CompletedText" FontSize="26" FontFamily="Segoe UI Variable Display" />
@@ -60,7 +60,7 @@
                     </StackPanel>
                 </Border>
 
-                <Border Grid.Column="3" Background="#FF141820" BorderBrush="#FF242833" BorderThickness="1" CornerRadius="12" Padding="18,16">
+                <Border Grid.Column="3" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="{ThemeResource PanelRadius}" Padding="18,16">
                     <StackPanel Spacing="6">
                         <TextBlock Text="连续打卡" FontSize="12" Foreground="{StaticResource MuteBrush}" />
                         <TextBlock x:Name="StreakText" FontSize="26" FontFamily="Segoe UI Variable Display" />
@@ -70,17 +70,17 @@
             </Grid>
 
             <!-- 26-week Heatmap -->
-            <Border Background="#FF141820" BorderBrush="#FF242833" BorderThickness="1" CornerRadius="12" Padding="20,18">
+            <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="{ThemeResource PanelRadius}" Padding="20,18">
                 <StackPanel Spacing="12">
                     <Grid>
                         <TextBlock Text="近半年游玩热力图" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
                         <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" VerticalAlignment="Center">
                             <TextBlock Text="少" FontSize="11" Foreground="{StaticResource MuteBrush}" VerticalAlignment="Center" />
-                            <Border Width="12" Height="12" CornerRadius="3" Background="#FF1D222D" />
-                            <Border Width="12" Height="12" CornerRadius="3" Background="#FF4A3D22" />
-                            <Border Width="12" Height="12" CornerRadius="3" Background="#FF826530" />
-                            <Border Width="12" Height="12" CornerRadius="3" Background="#FFB88D44" />
-                            <Border Width="12" Height="12" CornerRadius="3" Background="#FFE7B15A" />
+                            <Border Width="12" Height="12" CornerRadius="3" Background="{StaticResource Heat0Brush}" />
+                            <Border Width="12" Height="12" CornerRadius="3" Background="{StaticResource Heat1Brush}" />
+                            <Border Width="12" Height="12" CornerRadius="3" Background="{StaticResource Heat2Brush}" />
+                            <Border Width="12" Height="12" CornerRadius="3" Background="{StaticResource Heat3Brush}" />
+                            <Border Width="12" Height="12" CornerRadius="3" Background="{StaticResource Heat4Brush}" />
                             <TextBlock Text="多" FontSize="11" Foreground="{StaticResource MuteBrush}" VerticalAlignment="Center" />
                         </StackPanel>
                     </Grid>
@@ -98,7 +98,7 @@
                 </Grid.ColumnDefinitions>
 
                 <!-- Top Games -->
-                <Border Grid.Column="0" Background="#FF141820" BorderBrush="#FF242833" BorderThickness="1" CornerRadius="12" Padding="20,18">
+                <Border Grid.Column="0" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="{ThemeResource PanelRadius}" Padding="20,18">
                     <StackPanel Spacing="12">
                         <TextBlock Text="常驻心头好 · 时长排行" FontSize="16" FontWeight="SemiBold" />
                         <StackPanel x:Name="TopGamesPanel" Spacing="10" />
@@ -108,14 +108,14 @@
 
                 <!-- Right Column: Time Bands + Recent Journeys -->
                 <StackPanel Grid.Column="1" Spacing="16">
-                    <Border Background="#FF141820" BorderBrush="#FF242833" BorderThickness="1" CornerRadius="12" Padding="20,18">
+                    <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="{ThemeResource PanelRadius}" Padding="20,18">
                         <StackPanel Spacing="12">
                             <TextBlock Text="活跃时段偏好" FontSize="16" FontWeight="SemiBold" />
                             <StackPanel x:Name="TimeBandsPanel" Spacing="10" />
                         </StackPanel>
                     </Border>
 
-                    <Border Background="#FF141820" BorderBrush="#FF242833" BorderThickness="1" CornerRadius="12" Padding="20,18">
+                    <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="{ThemeResource PanelRadius}" Padding="20,18">
                         <StackPanel Spacing="12">
                             <TextBlock Text="最近游玩时间轴" FontSize="16" FontWeight="SemiBold" />
                             <StackPanel x:Name="JourneysPanel" Spacing="8" />

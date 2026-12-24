@@ -31,8 +31,8 @@
                 <ProgressBar
                     x:Name="ScanProgressBar"
                     IsIndeterminate="True"
-                    Foreground="{StaticResource GoldBrush}"
-                    Background="#FF1D222D"
+                    Foreground="{StaticResource AccentBrush}"
+                    Background="{StaticResource PanelElevatedBrush}"
                     Height="6"
                     CornerRadius="3" />
                 <TextBlock x:Name="ProgressText" FontSize="12" Foreground="{StaticResource MuteBrush}" TextWrapping="Wrap" />
@@ -51,7 +51,7 @@
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
-                <Border Grid.Column="0" Background="#FF141820" BorderBrush="#FF242833" BorderThickness="1" CornerRadius="12" Padding="20,18">
+                <Border Grid.Column="0" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="{ThemeResource PanelRadius}" Padding="20,18">
                     <StackPanel Spacing="12">
                         <TextBlock Text="硬盘巨无霸排行" FontSize="16" FontWeight="SemiBold" />
                         <StackPanel x:Name="LargestGamesPanel" Spacing="8" />
@@ -59,7 +59,7 @@
                     </StackPanel>
                 </Border>
 
-                <Border Grid.Column="1" Background="#FF141820" BorderBrush="#FF242833" BorderThickness="1" CornerRadius="12" Padding="20,18">
+                <Border Grid.Column="1" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="{ThemeResource PanelRadius}" Padding="20,18">
                     <StackPanel Spacing="12">
                         <TextBlock Text="大体积吃灰预警" FontSize="16" FontWeight="SemiBold" />
                         <StackPanel x:Name="DustyGamesPanel" Spacing="6" />
@@ -73,7 +73,7 @@
                 <TextBlock Text="库健康体检" FontSize="18" FontWeight="SemiBold" />
 
                 <!-- A. Duplicates -->
-                <Border Background="#FF141820" BorderBrush="#FF242833" BorderThickness="1" CornerRadius="12" Padding="20,18">
+                <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="{ThemeResource PanelRadius}" Padding="20,18">
                     <StackPanel Spacing="12">
                         <TextBlock Text="跨平台重复游戏" FontSize="16" FontWeight="SemiBold" />
                         <StackPanel x:Name="DuplicatesPanel" Spacing="14" />
@@ -82,7 +82,7 @@
                 </Border>
 
                 <!-- B. Missing paths -->
-                <Border Background="#FF141820" BorderBrush="#FF242833" BorderThickness="1" CornerRadius="12" Padding="20,18">
+                <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="{ThemeResource PanelRadius}" Padding="20,18">
                     <StackPanel Spacing="12">
                         <TextBlock Text="失效路径 / 未找到的游戏" FontSize="16" FontWeight="SemiBold" />
                         <StackPanel x:Name="MissingPanel" Spacing="10" />
@@ -91,7 +91,7 @@
                 </Border>
 
                 <!-- C. Missing artwork -->
-                <Border Background="#FF141820" BorderBrush="#FF242833" BorderThickness="1" CornerRadius="12" Padding="20,14">
+                <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="{ThemeResource PanelRadius}" Padding="20,14">
                     <Grid ColumnSpacing="12">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />

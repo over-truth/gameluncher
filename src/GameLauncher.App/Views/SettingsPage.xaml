@@ -1,0 +1,203 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="GameLauncher.Views.SettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Background="Transparent">
+    <ScrollViewer HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
+        <StackPanel Padding="32,24,32,40" Spacing="22">
+
+            <StackPanel Spacing="4">
+                <TextBlock Text="设置" FontSize="28" FontFamily="Segoe UI Variable Display" />
+                <TextBlock
+                    Text="外观皮肤、强调色、壁纸与氛围光晕 — 全部即时生效，重启后保留。"
+                    Foreground="{StaticResource MuteBrush}"
+                    FontSize="13" />
+            </StackPanel>
+
+            <!-- Skins -->
+            <Border
+                Background="{StaticResource PanelBrush}"
+                BorderBrush="{StaticResource BorderSubtleBrush}"
+                BorderThickness="1"
+                CornerRadius="12"
+                Padding="20,18">
+                <StackPanel Spacing="14">
+                    <Grid>
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="皮肤" FontSize="16" FontWeight="SemiBold" />
+                            <TextBlock
+                                x:Name="ActiveSkinText"
+                                Text="当前：曜金"
+                                Foreground="{StaticResource MuteBrush}"
+                                FontSize="12" />
+                        </StackPanel>
+                        <Button
+                            Content="恢复默认"
+                            Style="{StaticResource QuietButton}"
+                            Padding="12,6"
+                            FontSize="12"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Top"
+                            Click="OnResetDefaults" />
+                    </Grid>
+                    <StackPanel x:Name="SkinsPanel" Spacing="12" />
+                    <TextBlock
+                        Text="点选任意皮肤即可切换。导入的皮肤包和自定义壁纸会出现在同一列表里。"
+                        Foreground="{StaticResource MuteBrush}"
+                        FontSize="12"
+                        TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+
+            <!-- Accent -->
+            <Border
+                Background="{StaticResource PanelBrush}"
+                BorderBrush="{StaticResource BorderSubtleBrush}"
+                BorderThickness="1"
+                CornerRadius="12"
+                Padding="20,18">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="强调色" FontSize="16" FontWeight="SemiBold" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button
+                            x:Name="AccentSkinBtn"
+                            Content="跟随皮肤"
+                            Style="{StaticResource QuietButton}"
+                            Tag="Skin"
+                            Click="OnAccentModeClick" />
+                        <Button
+                            x:Name="AccentFollowBtn"
+                            Content="跟随当前游戏"
+                            Style="{StaticResource QuietButton}"
+                            Tag="FollowGame"
+                            Click="OnAccentModeClick" />
+                        <Button
+                            x:Name="AccentCustomBtn"
+                            Content="自定义颜色"
+                            Style="{StaticResource QuietButton}"
+                            Tag="Custom"
+                            Click="OnAccentModeClick" />
+                    </StackPanel>
+                    <TextBlock
+                        x:Name="AccentModeHint"
+                        Foreground="{StaticResource MuteBrush}"
+                        FontSize="12"
+                        TextWrapping="Wrap" />
+                    <StackPanel x:Name="CustomColorRow" Spacing="8" Visibility="Collapsed">
+                        <ColorPicker
+                            x:Name="CustomColorPicker"
+                            IsAlphaEnabled="False"
+                            ColorChanged="OnCustomColorChanged" />
+                        <TextBlock
+                            x:Name="CustomAccentText"
+                            Foreground="{StaticResource MuteBrush}"
+                            FontSize="12" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- Wallpaper & Glow -->
+            <Border
+                Background="{StaticResource PanelBrush}"
+                BorderBrush="{StaticResource BorderSubtleBrush}"
+                BorderThickness="1"
+                CornerRadius="12"
+                Padding="20,18">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="壁纸与光晕" FontSize="16" FontWeight="SemiBold" />
+                    <Grid ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock
+                            x:Name="WallpaperPathText"
+                            Text="未设置（使用皮肤纯色背景）"
+                            Foreground="{StaticResource MuteBrush}"
+                            FontSize="12"
+                            VerticalAlignment="Center"
+                            TextTrimming="CharacterEllipsis" />
+                        <Button
+                            Grid.Column="1"
+                            Content="选择壁纸"
+                            Style="{StaticResource QuietButton}"
+                            Padding="12,7"
+                            FontSize="12"
+                            Click="OnPickWallpaper" />
+                        <Button
+                            Grid.Column="2"
+                            Content="清除壁纸"
+                            Style="{StaticResource QuietButton}"
+                            Padding="12,7"
+                            FontSize="12"
+                            Click="OnClearWallpaper" />
+                    </Grid>
+                    <Slider
+                        x:Name="WallpaperDimSlider"
+                        Header="壁纸暗化（越高越接近纯色背景）"
+                        Minimum="0"
+                        Maximum="0.95"
+                        StepFrequency="0.01"
+                        ValueChanged="OnWallpaperDimChanged" />
+                    <Slider
+                        x:Name="GlowSlider"
+                        Header="氛围光晕强度（展厅与启动画面的环境光）"
+                        Minimum="0"
+                        Maximum="1.5"
+                        StepFrequency="0.05"
+                        ValueChanged="OnGlowChanged" />
+                    <Slider
+                        x:Name="PatternSlider"
+                        Header="背景纹理强度（每套皮肤有自己的底纹：细尘 / 网格 / 青波 / 花瓣 / 星尘 / 纸纹）"
+                        Minimum="0"
+                        Maximum="1"
+                        StepFrequency="0.05"
+                        ValueChanged="OnPatternChanged" />
+                    <TextBlock
+                        Text="壁纸垫在所有页面之下，展厅里仍然显示当前游戏的主视觉背景。"
+                        Foreground="{StaticResource MuteBrush}"
+                        FontSize="12"
+                        TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+
+            <!-- Skin packs -->
+            <Border
+                Background="{StaticResource PanelBrush}"
+                BorderBrush="{StaticResource BorderSubtleBrush}"
+                BorderThickness="1"
+                CornerRadius="12"
+                Padding="20,18">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="皮肤包" FontSize="16" FontWeight="SemiBold" />
+                    <TextBlock
+                        Text="把当前皮肤（核心颜色 + 壁纸）导出成 .zip 分享给朋友，或导入别人做的皮肤包（.zip / .json）。皮肤包只包含颜色数据和图片，不含任何代码。"
+                        Foreground="{StaticResource MuteBrush}"
+                        FontSize="12"
+                        TextWrapping="Wrap" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button
+                            Content="导出当前皮肤"
+                            Style="{StaticResource QuietButton}"
+                            Padding="14,8"
+                            Click="OnExportSkin" />
+                        <Button
+                            Content="导入皮肤包"
+                            Style="{StaticResource QuietButton}"
+                            Padding="14,8"
+                            Click="OnImportSkin" />
+                    </StackPanel>
+                    <TextBlock
+                        x:Name="SkinPackStatusText"
+                        Foreground="{StaticResource AccentBrush}"
+                        FontSize="12"
+                        TextWrapping="Wrap"
+                        Visibility="Collapsed" />
+                </StackPanel>
+            </Border>
+
+        </StackPanel>
+    </ScrollViewer>
+</Page>

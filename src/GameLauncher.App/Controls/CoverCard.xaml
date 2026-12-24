@@ -19,20 +19,20 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
         <Grid Grid.Row="0" Height="{Binding CoverHeight}">
-            <Border CornerRadius="12" Background="{Binding Placeholder}" />
-            <Border CornerRadius="12" Visibility="{Binding WideVisibility}" IsHitTestVisible="False">
+            <Border CornerRadius="{ThemeResource CardRadius}" Background="{Binding Placeholder}" />
+            <Border CornerRadius="{ThemeResource CardRadius}" Visibility="{Binding WideVisibility}" IsHitTestVisible="False">
                 <Border.Background>
                     <ImageBrush ImageSource="{Binding Cover}" Stretch="UniformToFill" AlignmentX="Center" AlignmentY="Center" Opacity="0.42" />
                 </Border.Background>
             </Border>
-            <Border CornerRadius="12" Background="#B30B0D12" Visibility="{Binding WideVisibility}" IsHitTestVisible="False" />
+            <Border CornerRadius="{ThemeResource CardRadius}" Background="{StaticResource CoverOverlayBrush}" Visibility="{Binding WideVisibility}" IsHitTestVisible="False" />
             <Image
                 Source="{Binding Cover}"
                 Stretch="Uniform"
                 Margin="12,16"
                 Visibility="{Binding WideVisibility}"
                 IsHitTestVisible="False" />
-            <Border CornerRadius="12" Visibility="{Binding PortraitVisibility}" IsHitTestVisible="False">
+            <Border CornerRadius="{ThemeResource CardRadius}" Visibility="{Binding PortraitVisibility}" IsHitTestVisible="False">
                 <Border.Background>
                     <ImageBrush ImageSource="{Binding Cover}" Stretch="UniformToFill" AlignmentX="Center" AlignmentY="Center" />
                 </Border.Background>
@@ -42,12 +42,12 @@
                 FontSize="48"
                 HorizontalAlignment="Center"
                 VerticalAlignment="Center"
-                Foreground="#FFF6F1E7"
+                Foreground="{StaticResource OnCoverBrush}"
                 Opacity="0.9"
                 Visibility="{Binding LetterVisibility}"
                 IsHitTestVisible="False" />
-            <Border Background="#C40B0D12" CornerRadius="12" Visibility="{Binding MissingVisibility}" IsHitTestVisible="False">
-                <TextBlock Text="未找到" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="16" Foreground="#FFF6F1E7" />
+            <Border Background="{StaticResource CoverOverlayBrush}" CornerRadius="{ThemeResource CardRadius}" Visibility="{Binding MissingVisibility}" IsHitTestVisible="False">
+                <TextBlock Text="未找到" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="16" Foreground="{StaticResource OnCoverBrush}" />
             </Border>
             <Border
                 Visibility="{Binding RunningVisibility}"
@@ -56,9 +56,9 @@
                 Margin="8"
                 Padding="8,3"
                 CornerRadius="8"
-                Background="#E6141820"
+                Background="{StaticResource CoverOverlayStrongBrush}"
                 IsHitTestVisible="False">
-                <TextBlock Text="{Binding StateBadge}" FontSize="11" Foreground="{StaticResource GoldBrush}" />
+                <TextBlock Text="{Binding StateBadge}" FontSize="11" Foreground="{StaticResource AccentBrush}" />
             </Border>
             <Border
                 Visibility="{Binding PlayStatusVisibility}"
@@ -67,7 +67,7 @@
                 Margin="8"
                 Padding="7,2"
                 CornerRadius="7"
-                Background="#D9141820"
+                Background="{StaticResource CoverOverlayStrongBrush}"
                 IsHitTestVisible="False">
                 <TextBlock Text="{Binding PlayStatusLabel}" FontSize="10" Foreground="{Binding PlayStatusBrush}" FontWeight="SemiBold" />
             </Border>
@@ -77,7 +77,7 @@
             Height="{Binding CoverHeight}"
             BorderBrush="{Binding AccentBorder}"
             BorderThickness="2"
-            CornerRadius="12"
+            CornerRadius="{ThemeResource CardRadius}"
             IsHitTestVisible="False" />
         <FontIcon
             Grid.Row="0"
@@ -86,7 +86,7 @@
             HorizontalAlignment="Left"
             VerticalAlignment="Top"
             Margin="10"
-            Foreground="#FFE7B15A"
+            Foreground="{StaticResource AccentBrush}"
             IsHitTestVisible="False" />
         <StackPanel Grid.Row="1" Margin="2,8,2,0" IsHitTestVisible="False">
             <TextBlock Text="{Binding Title}" MaxLines="1" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" />
@@ -101,7 +101,7 @@
             HorizontalAlignment="Right"
             VerticalAlignment="Bottom"
             Margin="0,0,10,10">
-            <FontIcon Glyph="{Binding PlayGlyph}" FontSize="14" Foreground="#FF1A1206" />
+            <FontIcon Glyph="{Binding PlayGlyph}" FontSize="14" Foreground="{StaticResource OnAccentBrush}" />
         </Button>
     </Grid>
 </UserControl>

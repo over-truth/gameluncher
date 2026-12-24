@@ -1,6 +1,7 @@
 using GameLauncher.Core.Launching;
 using GameLauncher.Core.Metadata;
 using GameLauncher.Core.Models;
+using GameLauncher.Theming;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
@@ -178,9 +179,11 @@ public sealed class GameItemViewModel : Observable
 
     public double CardHeight => _coverHeight + 60;
     public Brush Placeholder { get; }
+    // The shared accent instance is mutated in place by ThemeService, so the
+    // border recolors live even though the binding itself is not re-evaluated.
     public Brush AccentBorder => _selected
-        ? new SolidColorBrush(Color.FromArgb(255, 231, 177, 90))
-        : new SolidColorBrush(Colors.Transparent);
+        ? ThemeService.Current?.AccentSurfaceBrush ?? new SolidColorBrush(Color.FromArgb(255, 231, 177, 90))
+        : ThemeService.TransparentBrush;
     public Visibility FavoriteVisibility => _record.IsFavorite ? Visibility.Visible : Visibility.Collapsed;
     public Visibility LetterVisibility => Cover is null ? Visibility.Visible : Visibility.Collapsed;
     public Visibility PortraitVisibility => Cover is not null && CoverStretch == Stretch.UniformToFill ? Visibility.Visible : Visibility.Collapsed;

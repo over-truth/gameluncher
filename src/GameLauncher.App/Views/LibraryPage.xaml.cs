@@ -7,6 +7,7 @@ using GameLauncher.Core.Media;
 using GameLauncher.Core.Metadata;
 using GameLauncher.Core.Models;
 using GameLauncher.Core.Search;
+using GameLauncher.Theming;
 using GameLauncher.ViewModels;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -65,6 +66,7 @@ public sealed partial class LibraryPage : Page
     private bool _suspend;
     private CancellationTokenSource? _enrich;
     private CancellationTokenSource? _accentCts;
+    private bool _themeHooked;
     private CancellationTokenSource? _randomCts;
     private CancellationTokenSource? _shotsCts;
     private (Guid Id, string? Problem)? _reveal;
@@ -101,12 +103,24 @@ public sealed partial class LibraryPage : Page
         Loaded += (_, _) =>
         {
             App.Launcher.ActivityChanged += OnActivity;
+            if (ThemeService.Current is { } theme && !_themeHooked)
+            {
+                theme.Changed += OnThemeChanged;
+                _themeHooked = true;
+            }
+
             Reload();
             ApplyReveal();
+            RefreshThemeSurfaces();
         };
         Unloaded += (_, _) =>
         {
             App.Launcher.ActivityChanged -= OnActivity;
+            if (ThemeService.Current is { } theme && _themeHooked)
+            {
+                theme.Changed -= OnThemeChanged;
+                _themeHooked = false;
+            }
             _enrich?.Cancel();
             _accentCts?.Cancel();
             _randomCts?.Cancel();
@@ -861,7 +875,7 @@ public sealed partial class LibraryPage : Page
                 Style = (Style)Application.Current.Resources["QuietButton"],
                 Padding = new Thickness(12, 5, 12, 5),
                 FontSize = 12,
-                Foreground = (Brush)Application.Current.Resources["GoldBrush"],
+                Foreground = (Brush)Application.Current.Resources["AccentBrush"],
             };
             saveBtn.Click += async (_, _) => await SaveCurrentAsSmartShelfAsync();
             ShelvesBar.Children.Add(saveBtn);
@@ -870,7 +884,7 @@ public sealed partial class LibraryPage : Page
 
     private Button AddShelfPill(string label, bool active, Action onClick)
     {
-        var gold = (Brush)Application.Current.Resources["GoldBrush"];
+        var gold = (Brush)Application.Current.Resources["AccentBrush"];
         var btn = new Button
         {
             Content = label,
@@ -878,9 +892,9 @@ public sealed partial class LibraryPage : Page
             Padding = new Thickness(12, 5, 12, 5),
             FontSize = 12,
             CornerRadius = new CornerRadius(14),
-            Background = active ? gold : new SolidColorBrush(Color.FromArgb(255, 24, 29, 39)),
-            Foreground = active ? new SolidColorBrush(Color.FromArgb(255, 26, 18, 6)) : (Brush)Application.Current.Resources["InkBrush"],
-            BorderBrush = active ? gold : new SolidColorBrush(Color.FromArgb(255, 42, 48, 62)),
+            Background = active ? gold : (Brush)Application.Current.Resources["PanelElevatedBrush"],
+            Foreground = active ? (Brush)Application.Current.Resources["OnAccentBrush"] : (Brush)Application.Current.Resources["InkBrush"],
+            BorderBrush = active ? gold : (Brush)Application.Current.Resources["BorderStrongBrush"],
         };
         btn.Click += (_, _) => onClick();
         ShelvesBar.Children.Add(btn);
@@ -1012,9 +1026,81 @@ public sealed partial class LibraryPage : Page
             DispatcherQueue.TryEnqueue(() =>
             {
                 if (!token.IsCancellationRequested)
+                {
                     AmbientGlowStop.Color = color;
+                    ThemeService.Current?.SetFollowAccent(color);
+                }
             });
         }, token);
+    }
+
+    private void OnThemeChanged() => RefreshThemeSurfaces();
+
+    /// <summary>Repaints the code-built surfaces and gradient stops after a skin change.
+    /// XAML surfaces update themselves because their brushes are mutated in place.</summary>
+    private void RefreshThemeSurfaces()
+    {
+        var theme = ThemeService.Current;
+        if (theme is null)
+            return;
+
+        var bg = theme.GetColor("Bg");
+        GlowFadeStop.Color = ColorUtil.WithAlpha(bg, 0);
+        HallFadeTopStop.Color = ColorUtil.WithAlpha(bg, 0x59);
+        HallFadeBottomStop.Color = ColorUtil.WithAlpha(bg, 0xF2);
+        HallGlowEllipse.Opacity = 0.42 * theme.Settings.GlowIntensity;
+        switch (theme.ActiveSkin.Glow)
+        {
+            case "wide":
+                HallGlowEllipse.Width = 1500;
+                HallGlowEllipse.Height = 520;
+                HallGlowEllipse.HorizontalAlignment = HorizontalAlignment.Left;
+                HallGlowEllipse.VerticalAlignment = VerticalAlignment.Top;
+                HallGlowEllipse.Margin = new Thickness(-320, -180, 0, 0);
+                break;
+            case "lower":
+                HallGlowEllipse.Width = 820;
+                HallGlowEllipse.Height = 820;
+                HallGlowEllipse.HorizontalAlignment = HorizontalAlignment.Right;
+                HallGlowEllipse.VerticalAlignment = VerticalAlignment.Bottom;
+                HallGlowEllipse.Margin = new Thickness(0, 0, -260, -220);
+                break;
+            default:
+                HallGlowEllipse.Width = 780;
+                HallGlowEllipse.Height = 780;
+                HallGlowEllipse.HorizontalAlignment = HorizontalAlignment.Left;
+                HallGlowEllipse.VerticalAlignment = VerticalAlignment.Top;
+                HallGlowEllipse.Margin = new Thickness(-200, -260, 0, 0);
+                break;
+        }
+
+        // Hero text sits on artwork: in a light skin the theme-default dark text
+        // would sink into dark key art, so pin it to the always-light cover ink.
+        if (theme.IsLight)
+        {
+            HeroTitle.Foreground = ThemeService.BrushOf("OnCoverBrush");
+            HeroMeta.Foreground = ThemeService.BrushOf("OnCoverBrush");
+            HeroSummary.Foreground = ThemeService.BrushOf("OnCoverBrush");
+        }
+        else
+        {
+            HeroTitle.Foreground = ThemeService.BrushOf("InkBrush");
+            HeroMeta.Foreground = ThemeService.BrushOf("MuteBrush");
+            HeroSummary.Foreground = ThemeService.BrushOf("InkBrush");
+        }
+
+        RebuildShelvesBar();
+        BuildSuggestedTags();
+        RebuildRandomScopes();
+        if (Current is { } vm)
+        {
+            RebuildHeroBadges(vm);
+            PaintHeroNote(vm);
+            RebuildDetailTags(vm);
+        }
+
+        if (DetailPane.Visibility == Visibility.Visible)
+            SelectDetailTab(_detailTab);
     }
 
     private void ShowHero(GameItemViewModel vm)
@@ -1085,8 +1171,8 @@ public sealed partial class LibraryPage : Page
                 Padding = new Thickness(9, 2, 9, 2),
                 FontSize = 12,
                 CornerRadius = new CornerRadius(12),
-                Background = new SolidColorBrush(Color.FromArgb(180, 24, 29, 39)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(255, 46, 52, 66)),
+                Background = (Brush)Application.Current.Resources["PanelAlphaBrush"],
+                BorderBrush = (Brush)Application.Current.Resources["BorderStrongBrush"],
                 BorderThickness = new Thickness(1),
                 Foreground = (Brush)Application.Current.Resources["InkBrush"],
             };
@@ -1885,7 +1971,7 @@ public sealed partial class LibraryPage : Page
                 Content = img,
                 Padding = new Thickness(0),
                 BorderThickness = new Thickness(1),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(255, 42, 48, 62)),
+                BorderBrush = (Brush)Application.Current.Resources["BorderStrongBrush"],
                 CornerRadius = new CornerRadius(6),
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 VerticalAlignment = VerticalAlignment.Stretch,
@@ -2027,8 +2113,8 @@ public sealed partial class LibraryPage : Page
                 FontSize = 11,
                 Padding = new Thickness(8, 3, 8, 3),
                 CornerRadius = new CornerRadius(10),
-                Background = new SolidColorBrush(Color.FromArgb(255, 24, 29, 39)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(255, 42, 48, 62)),
+                Background = (Brush)Application.Current.Resources["PanelElevatedBrush"],
+                BorderBrush = (Brush)Application.Current.Resources["BorderStrongBrush"],
                 BorderThickness = new Thickness(1),
                 Foreground = (Brush)Application.Current.Resources["MuteBrush"],
             };
@@ -2071,10 +2157,10 @@ public sealed partial class LibraryPage : Page
                     FontSize = 12,
                     Padding = new Thickness(10, 4, 10, 4),
                     CornerRadius = new CornerRadius(12),
-                    Background = new SolidColorBrush(Color.FromArgb(40, 231, 177, 90)),
-                    BorderBrush = new SolidColorBrush(Color.FromArgb(140, 231, 177, 90)),
+                    Background = ThemeService.Current?.AccentAlphaBrush(40) ?? new SolidColorBrush(Color.FromArgb(40, 231, 177, 90)),
+                    BorderBrush = ThemeService.Current?.AccentAlphaBrush(140) ?? new SolidColorBrush(Color.FromArgb(140, 231, 177, 90)),
                     BorderThickness = new Thickness(1),
-                    Foreground = (Brush)Application.Current.Resources["GoldBrush"],
+                    Foreground = (Brush)Application.Current.Resources["AccentBrush"],
                 };
                 HandCursor.Apply(chip);
                 chip.Click += (_, _) => RemoveTagFromCurrent(tag);
@@ -2322,8 +2408,8 @@ public sealed partial class LibraryPage : Page
 
             BackupsListPanel.Children.Add(new Border
             {
-                Background = new SolidColorBrush(Color.FromArgb(255, 20, 24, 32)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(255, 36, 40, 51)),
+                Background = (Brush)Application.Current.Resources["PanelBrush"],
+                BorderBrush = (Brush)Application.Current.Resources["BorderSubtleBrush"],
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(8),
                 Padding = new Thickness(10, 6, 10, 6),
@@ -2576,7 +2662,7 @@ public sealed partial class LibraryPage : Page
             (RandomScope.CurrentView, "当前筛选"),
         ];
 
-        var gold = (Brush)Application.Current.Resources["GoldBrush"];
+        var gold = (Brush)Application.Current.Resources["AccentBrush"];
         foreach (var (scope, label) in scopes)
         {
             var captured = scope;
@@ -2588,8 +2674,8 @@ public sealed partial class LibraryPage : Page
                 Padding = new Thickness(11, 5, 11, 5),
                 FontSize = 12,
                 CornerRadius = new CornerRadius(14),
-                Background = active ? gold : new SolidColorBrush(Color.FromArgb(255, 24, 29, 39)),
-                Foreground = active ? new SolidColorBrush(Color.FromArgb(255, 26, 18, 6)) : (Brush)Application.Current.Resources["InkBrush"],
+                Background = active ? gold : (Brush)Application.Current.Resources["PanelElevatedBrush"],
+                Foreground = active ? (Brush)Application.Current.Resources["OnAccentBrush"] : (Brush)Application.Current.Resources["InkBrush"],
             };
             btn.Click += (_, _) =>
             {

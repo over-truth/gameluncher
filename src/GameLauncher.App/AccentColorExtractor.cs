@@ -10,10 +10,13 @@ public static class AccentColorExtractor
     public static readonly Color DefaultGold = Color.FromArgb(255, 231, 177, 90);
     private static readonly ConcurrentDictionary<string, Color> Cache = new(StringComparer.OrdinalIgnoreCase);
 
+    private static Color Fallback =>
+        Theming.ThemeService.Current?.EffectiveAccent ?? DefaultGold;
+
     public static async Task<Color> ExtractAsync(string? imagePath)
     {
         if (string.IsNullOrWhiteSpace(imagePath) || !File.Exists(imagePath))
-            return DefaultGold;
+            return Fallback;
 
         if (Cache.TryGetValue(imagePath, out var cached))
             return cached;
@@ -62,16 +65,13 @@ public static class AccentColorExtractor
             }
 
             if (totalWeight < 0.5)
-            {
-                Cache[imagePath] = DefaultGold;
-                return DefaultGold;
-            }
+                return Fallback;
 
             var avgR = weightedR / totalWeight;
             var avgG = weightedG / totalWeight;
             var avgB = weightedB / totalWeight;
 
-            // Boost brightness gently so the ambient glow always reads warmly against #0B0D12.
+            // Boost brightness gently so the ambient glow always reads against the skin background.
             var peak = Math.Max(avgR, Math.Max(avgG, avgB));
             if (peak > 1 && peak < 210)
             {
@@ -87,7 +87,7 @@ public static class AccentColorExtractor
         }
         catch
         {
-            return DefaultGold;
+            return Fallback;
         }
     }
 }

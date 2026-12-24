@@ -3,6 +3,7 @@ using GameLauncher.Core.Models;
 using GameLauncher.Core.Scanning;
 using GameLauncher.Core.Search;
 using GameLauncher.Core.Storage;
+using GameLauncher.Theming;
 using Microsoft.UI;
 using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
@@ -36,6 +37,8 @@ public sealed partial class MainWindow : Window
     private Guid? _putAwayFor;
     private Guid? _splashGameId;
     private Guid? _postSessionGameId;
+    private Type _currentPageType = typeof(Views.LibraryPage);
+    private double _railWidth = 96;
 
     public MainWindow()
     {
@@ -43,7 +46,10 @@ public sealed partial class MainWindow : Window
         ApplyIcon();
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(DragRegion);
-        StyleCaption();
+        if (ThemeService.Current is { } theme)
+            theme.Changed += () => DispatcherQueue.TryEnqueue(ApplyTheme);
+        ApplyTheme();
+        SizeWindow();
         _tray = new TrayIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "Youxia.ico"), "游匣");
         _tray.Invoked += () => DispatcherQueue.TryEnqueue(Summon);
         _tray.HotkeyInvoked += () => DispatcherQueue.TryEnqueue(() =>
@@ -59,6 +65,7 @@ public sealed partial class MainWindow : Window
 
         RootFrame.Navigated += (_, args) =>
         {
+            _currentPageType = args.SourcePageType;
             Highlight(args.SourcePageType);
             if (_isFullscreen && RootFrame.Content is Views.LibraryPage page)
                 page.SetBigPictureMode(true);
@@ -126,6 +133,7 @@ public sealed partial class MainWindow : Window
     private void Quit()
     {
         _quitting = true;
+        ThemeService.Current?.SaveNow();
         App.Launcher.ActivityChanged -= OnLaunchActivity;
         _gamepad.Dispose();
         App.Music.Dispose();
@@ -208,7 +216,7 @@ public sealed partial class MainWindow : Window
         MusicIcon.Glyph = muted ? "\uE74F" : "\uE767";
         MusicIcon.Foreground = muted
             ? (Brush)Application.Current.Resources["MuteBrush"]
-            : (Brush)Application.Current.Resources["GoldBrush"];
+            : (Brush)Application.Current.Resources["AccentBrush"];
         MusicLabel.Text = muted ? "已静音" : "音乐";
     }
 
@@ -259,12 +267,13 @@ public sealed partial class MainWindow : Window
             AppWindow.SetPresenter(AppWindowPresenterKind.Overlapped);
             if (AppWindow.Presenter is OverlappedPresenter presenter)
             {
-                presenter.PreferredMinimumWidth = 1024;
-                presenter.PreferredMinimumHeight = 680;
+                var scale = UiScale;
+                presenter.PreferredMinimumWidth = (int)(1024 * scale);
+                presenter.PreferredMinimumHeight = (int)(680 * scale);
             }
 
             TitleBarRow.Height = new GridLength(40);
-            NavRailColumn.Width = new GridLength(96);
+            NavRailColumn.Width = new GridLength(_railWidth);
             NavRailBorder.Visibility = Visibility.Visible;
             (RootFrame.Content as Views.LibraryPage)?.SetBigPictureMode(false);
         }
@@ -733,6 +742,7 @@ public sealed partial class MainWindow : Window
             ("storage kongjian tijian 空间 硬盘 磁盘 体检 重复", new PaletteEntry("打开磁盘空间雷达与体检", "查看各盘符占用、大体积吃灰与重复游戏合并", "\uEDA2", null, () => Go(typeof(Views.StoragePage)))),
             ("stats zuji 足迹 统计 热力图", new PaletteEntry("打开游玩足迹与统计", "查看近半年热力图、时长排行与时间轴", "\uE9D2", null, () => Go(typeof(Views.StatsPage)))),
             ("music bgm mute 音乐 静音 氛围", new PaletteEntry(App.Music.IsMuted ? "取消氛围音乐静音" : "静音展厅氛围音乐", "快速开关展厅背景音乐预览", "\uE767", null, () => App.Music.SetMuted(!App.Music.IsMuted))),
+            ("skin pifu waiguan theme 设置 外观 皮肤 换肤 主题 颜色 壁纸", new PaletteEntry("打开外观与皮肤设置", "切换皮肤、强调色、壁纸与光晕", "\uE771", null, () => Go(typeof(Views.SettingsPage)))),
             ("scan saomiao 扫描 导入", new PaletteEntry("扫描新游戏", "扫描各平台安装清单或本地磁盘", "\uE721", null, () => Go(typeof(Views.ScanPage)))),
             ("view grid hall 视图 展厅 网格", new PaletteEntry("切换展厅 / 网格视图", "在沉浸展厅与平铺网格间快速切换", "\uE8A9", null, () =>
             {
@@ -814,7 +824,7 @@ public sealed partial class MainWindow : Window
             Glyph = entry.Glyph,
             FontSize = 15,
             Foreground = entry.Game is not null
-                ? (Brush)Application.Current.Resources["GoldBrush"]
+                ? (Brush)Application.Current.Resources["AccentBrush"]
                 : (Brush)Application.Current.Resources["MuteBrush"],
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Center,
@@ -1030,6 +1040,81 @@ public sealed partial class MainWindow : Window
             e.Handled = true;
     }
 
+    // ---- Theme / Skin ----
+
+    private void ApplyTheme()
+    {
+        var theme = ThemeService.Current;
+        if (theme is null)
+            return;
+        RootHost.RequestedTheme = theme.IsLight ? ElementTheme.Light : ElementTheme.Dark;
+        StyleCaption();
+        Highlight(_currentPageType);
+        ApplyRailMode(theme);
+        ApplyPattern(theme);
+        ApplyWallpaper(theme);
+        ApplySplashTheme(theme);
+    }
+
+    /// <summary>Flush: full-height rail. Floating: translucent glass card inset
+    /// from the window edges (the pattern/wallpaper shows through around it).</summary>
+    private void ApplyRailMode(ThemeService theme)
+    {
+        var floating = theme.ActiveSkin.Rail == "floating";
+        _railWidth = floating ? 104 : 96;
+        if (!_isFullscreen)
+            NavRailColumn.Width = new GridLength(_railWidth);
+
+        NavRailBorder.Margin = floating ? new Thickness(10, 10, 2, 12) : new Thickness(0);
+        NavRailBorder.CornerRadius = floating ? new CornerRadius(18) : new CornerRadius(0);
+        NavRailBorder.BorderThickness = floating ? new Thickness(1) : new Thickness(0, 0, 1, 0);
+        NavRailBorder.BorderBrush = ThemeService.BrushOf("BorderSubtleBrush");
+        NavRailBorder.Background = floating
+            ? ThemeService.BrushOf("PanelAlphaBrush")
+            : ThemeService.BrushOf("NavRailBrush");
+    }
+
+    private void ApplyPattern(ThemeService theme)
+    {
+        var show = theme.ActiveSkin.Motif != "none" && theme.Settings.PatternIntensity > 0;
+        PatternLayer.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        PatternLayer.Opacity = theme.Settings.PatternIntensity;
+    }
+
+    private void ApplyWallpaper(ThemeService theme)
+    {
+        var path = theme.Settings.WallpaperPath;
+        if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
+        {
+            WallpaperImage.Source = new BitmapImage
+            {
+                DecodePixelWidth = 1920,
+                UriSource = new Uri(Path.GetFullPath(path)),
+            };
+            WallpaperImage.Visibility = Visibility.Visible;
+            WallpaperDimLayer.Opacity = theme.Settings.WallpaperDim;
+            WallpaperDimLayer.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            WallpaperImage.Source = null;
+            WallpaperImage.Visibility = Visibility.Collapsed;
+            WallpaperDimLayer.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void ApplySplashTheme(ThemeService theme)
+    {
+        var deep = theme.GetColor("BgDeep");
+        SplashAmbientStop.Color = theme.EffectiveAccent;
+        SplashGlowFadeStop.Color = ColorUtil.WithAlpha(deep, 0);
+        SplashVignetteTopStop.Color = ColorUtil.WithAlpha(deep, 0x33);
+        SplashVignetteBottomStop.Color = ColorUtil.WithAlpha(deep, 0xF0);
+        SplashGlowEllipse.Opacity = 0.45 * theme.Settings.GlowIntensity;
+    }
+
+    private void ShowSettings(object sender, RoutedEventArgs e) => Go(typeof(Views.SettingsPage));
+
     private void ShowLibrary(object sender, RoutedEventArgs e) => Go(typeof(Views.LibraryPage));
 
     private void ShowStats(object sender, RoutedEventArgs e) => Go(typeof(Views.StatsPage));
@@ -1050,9 +1135,9 @@ public sealed partial class MainWindow : Window
 
     private void Highlight(Type page)
     {
-        var gold = (Brush)Application.Current.Resources["GoldBrush"];
-        var quiet = new SolidColorBrush(Color.FromArgb(255, 28, 33, 44));
-        var darkInk = new SolidColorBrush(Color.FromArgb(255, 26, 18, 6));
+        var gold = (Brush)Application.Current.Resources["AccentBrush"];
+        var quiet = (Brush)Application.Current.Resources["PanelElevatedBrush"];
+        var darkInk = (Brush)Application.Current.Resources["OnAccentBrush"];
         var lightInk = (Brush)Application.Current.Resources["InkBrush"];
 
         void Paint(Button button, bool active)
@@ -1065,6 +1150,14 @@ public sealed partial class MainWindow : Window
         Paint(StatsButton, page == typeof(Views.StatsPage));
         Paint(StorageButton, page == typeof(Views.StoragePage));
         Paint(ScanButton, page == typeof(Views.ScanPage));
+        Paint(SettingsButton, page == typeof(Views.SettingsPage));
+        // The label/icon carry their own foreground so they can stay muted while
+        // inactive yet switch to the contrast-safe OnAccent on the accent fill.
+        var settingsFg = page == typeof(Views.SettingsPage)
+            ? darkInk
+            : (Brush)Application.Current.Resources["MuteBrush"];
+        SettingsNavIcon.Foreground = settingsFg;
+        SettingsNavText.Foreground = settingsFg;
     }
 
     private void ApplyIcon()
@@ -1080,19 +1173,49 @@ public sealed partial class MainWindow : Window
     private void StyleCaption()
     {
         var title = AppWindow.TitleBar;
-        var ink = Color.FromArgb(255, 246, 241, 231);
+        var theme = ThemeService.Current;
+        var ink = theme?.GetColor("Ink") ?? Color.FromArgb(255, 246, 241, 231);
         title.ButtonBackgroundColor = Colors.Transparent;
         title.ButtonInactiveBackgroundColor = Colors.Transparent;
         title.ButtonForegroundColor = ink;
-        title.ButtonInactiveForegroundColor = Color.FromArgb(255, 167, 160, 148);
-        title.ButtonHoverBackgroundColor = Color.FromArgb(40, 255, 255, 255);
-        title.ButtonPressedBackgroundColor = Color.FromArgb(64, 255, 255, 255);
+        title.ButtonInactiveForegroundColor = theme?.GetColor("Mute") ?? Color.FromArgb(255, 167, 160, 148);
+        title.ButtonHoverBackgroundColor = ColorUtil.WithAlpha(ink, 40);
+        title.ButtonPressedBackgroundColor = ColorUtil.WithAlpha(ink, 64);
+    }
+
+    // One-time window sizing, kept out of StyleCaption: theme changes (including
+    // follow-the-game accent updates on every selection change) must not resize.
+    // AppWindow sizes are physical pixels, so scale the intended logical
+    // 1360x860 / 1024x680 by the monitor DPI or the window comes up small on
+    // scaled displays (and the nav rail content overlaps).
+    private double UiScale
+    {
+        get
+        {
+            try
+            {
+                var dpi = GetDpiForWindow(WindowNative.GetWindowHandle(this));
+                return dpi > 0 ? dpi / 96.0 : 1.0;
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+            {
+                return 1.0;
+            }
+        }
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr hwnd);
+
+    private void SizeWindow()
+    {
+        var scale = UiScale;
         if (AppWindow.Presenter is OverlappedPresenter presenter)
         {
-            presenter.PreferredMinimumWidth = 1024;
-            presenter.PreferredMinimumHeight = 680;
+            presenter.PreferredMinimumWidth = (int)(1024 * scale);
+            presenter.PreferredMinimumHeight = (int)(680 * scale);
         }
 
-        AppWindow.Resize(new SizeInt32(1360, 860));
+        AppWindow.Resize(new SizeInt32((int)(1360 * scale), (int)(860 * scale)));
     }
 }

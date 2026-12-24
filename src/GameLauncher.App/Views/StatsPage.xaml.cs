@@ -1,5 +1,6 @@
 using GameLauncher.Core.Models;
 using GameLauncher.Core.Stats;
+using GameLauncher.Theming;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -10,20 +11,36 @@ namespace GameLauncher.Views;
 
 public sealed partial class StatsPage : Page
 {
-    private static readonly Color[] HeatColors =
-    [
-        Color.FromArgb(255, 29, 34, 45),
-        Color.FromArgb(255, 74, 61, 34),
-        Color.FromArgb(255, 130, 101, 48),
-        Color.FromArgb(255, 184, 141, 68),
-        Color.FromArgb(255, 231, 177, 90),
-    ];
+    private bool _themeHooked;
 
     public StatsPage()
     {
         InitializeComponent();
-        Loaded += (_, _) => Render();
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
     }
+
+    private void OnLoaded(object sender, RoutedEventArgs args)
+    {
+        if (ThemeService.Current is { } theme && !_themeHooked)
+        {
+            theme.Changed += OnThemeChanged;
+            _themeHooked = true;
+        }
+
+        Render();
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs args)
+    {
+        if (ThemeService.Current is { } theme && _themeHooked)
+        {
+            theme.Changed -= OnThemeChanged;
+            _themeHooked = false;
+        }
+    }
+
+    private void OnThemeChanged() => Render();
 
     public void Render()
     {
@@ -130,7 +147,7 @@ public sealed partial class StatsPage : Page
                     Width = 14,
                     Height = 14,
                     CornerRadius = new CornerRadius(3),
-                    Background = new SolidColorBrush(HeatColors[Math.Clamp(day.Level, 0, 4)]),
+                    Background = new SolidColorBrush(ThemeService.Current!.HeatColor(day.Level)),
                 };
                 var tip = day.Seconds > 0
                     ? $"{day.Date:yyyy-MM-dd} · 游玩 {Labels.PlayTime(day.Seconds)}"
@@ -160,7 +177,7 @@ public sealed partial class StatsPage : Page
                 Width = 36,
                 Height = 48,
                 CornerRadius = new CornerRadius(6),
-                Background = new SolidColorBrush(Color.FromArgb(255, 36, 44, 60)),
+                Background = (Brush)Application.Current.Resources["ThumbBrush"],
             };
             if (!string.IsNullOrWhiteSpace(game.CoverPath) && File.Exists(game.CoverPath))
             {
@@ -192,7 +209,7 @@ public sealed partial class StatsPage : Page
             {
                 Text = Labels.PlayTime(entry.Seconds),
                 HorizontalAlignment = HorizontalAlignment.Right,
-                Foreground = (Brush)Application.Current.Resources["GoldBrush"],
+                Foreground = (Brush)Application.Current.Resources["AccentBrush"],
                 FontSize = 13,
             };
             header.Children.Add(title);
@@ -202,7 +219,7 @@ public sealed partial class StatsPage : Page
             {
                 Height = 6,
                 CornerRadius = new CornerRadius(3),
-                Background = new SolidColorBrush(Color.FromArgb(255, 29, 34, 45)),
+                Background = (Brush)Application.Current.Resources["PanelElevatedBrush"],
                 HorizontalAlignment = HorizontalAlignment.Stretch,
             };
             var bar = new ProgressBar
@@ -210,8 +227,8 @@ public sealed partial class StatsPage : Page
                 Minimum = 0,
                 Maximum = 100,
                 Value = Math.Max(4, entry.Share * 100),
-                Foreground = (Brush)Application.Current.Resources["GoldBrush"],
-                Background = new SolidColorBrush(Color.FromArgb(255, 29, 34, 45)),
+                Foreground = (Brush)Application.Current.Resources["AccentBrush"],
+                Background = (Brush)Application.Current.Resources["PanelElevatedBrush"],
                 Height = 6,
                 CornerRadius = new CornerRadius(3),
             };
@@ -263,8 +280,8 @@ public sealed partial class StatsPage : Page
                 Minimum = 0,
                 Maximum = 100,
                 Value = band.Seconds > 0 ? Math.Max(3, band.Share * 100) : 0,
-                Foreground = (Brush)Application.Current.Resources["GoldBrush"],
-                Background = new SolidColorBrush(Color.FromArgb(255, 29, 34, 45)),
+                Foreground = (Brush)Application.Current.Resources["AccentBrush"],
+                Background = (Brush)Application.Current.Resources["PanelElevatedBrush"],
                 Height = 6,
                 CornerRadius = new CornerRadius(3),
             };
@@ -291,7 +308,7 @@ public sealed partial class StatsPage : Page
                 Width = 8,
                 Height = 8,
                 CornerRadius = new CornerRadius(4),
-                Background = (Brush)Application.Current.Resources["GoldBrush"],
+                Background = (Brush)Application.Current.Resources["AccentBrush"],
                 VerticalAlignment = VerticalAlignment.Center,
             };
             Grid.SetColumn(dot, 0);
@@ -319,7 +336,7 @@ public sealed partial class StatsPage : Page
             {
                 Text = Labels.PlayTime(entry.Seconds),
                 FontSize = 12,
-                Foreground = (Brush)Application.Current.Resources["GoldBrush"],
+                Foreground = (Brush)Application.Current.Resources["AccentBrush"],
                 VerticalAlignment = VerticalAlignment.Center,
             };
             Grid.SetColumn(time, 2);

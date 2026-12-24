@@ -1,4 +1,5 @@
 using GameLauncher.Core.Models;
+using GameLauncher.Theming;
 using Windows.UI;
 
 namespace GameLauncher;
@@ -20,9 +21,9 @@ public static class Labels
         PlayStatus.Playing => Color.FromArgb(255, 92, 214, 152),
         PlayStatus.Backlog => Color.FromArgb(255, 134, 174, 240),
         PlayStatus.OnHold => Color.FromArgb(255, 224, 174, 96),
-        PlayStatus.Completed => Color.FromArgb(255, 231, 177, 90),
+        PlayStatus.Completed => ThemeService.Current?.EffectiveAccent ?? Color.FromArgb(255, 231, 177, 90),
         PlayStatus.Dropped => Color.FromArgb(255, 176, 128, 128),
-        _ => Color.FromArgb(255, 167, 160, 148),
+        _ => ThemeService.Current?.GetColor("Mute") ?? Color.FromArgb(255, 167, 160, 148),
     };
 
     public static string FormatBytes(long bytes)

@@ -13,22 +13,54 @@
 
             <Color x:Key="InkColor">#FFF6F1E7</Color>
             <Color x:Key="MuteColor">#FFA7A094</Color>
-            <Color x:Key="GoldColor">#FFE7B15A</Color>
+            <Color x:Key="FaintColor">#FF7F848F</Color>
+            <Color x:Key="AccentColor">#FFE7B15A</Color>
             <Color x:Key="BgColor">#FF0B0D12</Color>
+            <Color x:Key="BgDeepColor">#FF080A0F</Color>
             <Color x:Key="PanelColor">#FF141820</Color>
+            <Color x:Key="PanelElevatedColor">#FF181D27</Color>
+            <Color x:Key="BorderSubtleColor">#FF31343E</Color>
+            <Color x:Key="BorderStrongColor">#FF3E434F</Color>
             <SolidColorBrush x:Key="InkBrush" Color="{StaticResource InkColor}" />
             <SolidColorBrush x:Key="MuteBrush" Color="{StaticResource MuteColor}" />
-            <SolidColorBrush x:Key="GoldBrush" Color="{StaticResource GoldColor}" />
+            <SolidColorBrush x:Key="FaintBrush" Color="{StaticResource FaintColor}" />
+            <SolidColorBrush x:Key="AccentBrush" Color="{StaticResource AccentColor}" />
+            <SolidColorBrush x:Key="AccentHoverBrush" Color="#FFF6C56B" />
+            <SolidColorBrush x:Key="AccentPressedBrush" Color="#FFC9953E" />
+            <SolidColorBrush x:Key="OnAccentBrush" Color="#FF1A1206" />
             <SolidColorBrush x:Key="BgBrush" Color="{StaticResource BgColor}" />
+            <SolidColorBrush x:Key="BgDeepBrush" Color="{StaticResource BgDeepColor}" />
             <SolidColorBrush x:Key="PanelBrush" Color="{StaticResource PanelColor}" />
+            <SolidColorBrush x:Key="PanelElevatedBrush" Color="{StaticResource PanelElevatedColor}" />
+            <SolidColorBrush x:Key="PanelOverlayBrush" Color="#FA161B25" />
+            <SolidColorBrush x:Key="PanelAlphaBrush" Color="#B3141820" />
+            <SolidColorBrush x:Key="PanelHoverBrush" Color="#FF313846" />
+            <SolidColorBrush x:Key="NavRailBrush" Color="#F0141820" />
+            <SolidColorBrush x:Key="BgAlphaBrush" Color="#CC0B0D12" />
+            <SolidColorBrush x:Key="CoverOverlayBrush" Color="#B30B0D12" />
+            <SolidColorBrush x:Key="CoverOverlayStrongBrush" Color="#E6141820" />
+            <SolidColorBrush x:Key="BorderSubtleBrush" Color="{StaticResource BorderSubtleColor}" />
+            <SolidColorBrush x:Key="BorderStrongBrush" Color="{StaticResource BorderStrongColor}" />
+            <SolidColorBrush x:Key="ThumbBrush" Color="#FF242C3C" />
+            <SolidColorBrush x:Key="ScrimBrush" Color="#CC07090D" />
+            <SolidColorBrush x:Key="OnCoverBrush" Color="#FFF6F1E7" />
+            <SolidColorBrush x:Key="Heat0Brush" Color="#FF181D27" />
+            <SolidColorBrush x:Key="Heat1Brush" Color="#FF4A3D22" />
+            <SolidColorBrush x:Key="Heat2Brush" Color="#FF826530" />
+            <SolidColorBrush x:Key="Heat3Brush" Color="#FFB88D44" />
+            <SolidColorBrush x:Key="Heat4Brush" Color="#FFE7B15A" />
+            <CornerRadius x:Key="ButtonRadius">8</CornerRadius>
+            <CornerRadius x:Key="CardRadius">12</CornerRadius>
+            <CornerRadius x:Key="PanelRadius">12</CornerRadius>
+            <ImageBrush x:Key="PatternBrush" Stretch="UniformToFill" />
 
             <Style x:Key="PrimaryButton" TargetType="Button">
-                <Setter Property="Background" Value="{StaticResource GoldBrush}" />
-                <Setter Property="Foreground" Value="#FF1A1206" />
+                <Setter Property="Background" Value="{ThemeResource AccentBrush}" />
+                <Setter Property="Foreground" Value="{StaticResource OnAccentBrush}" />
                 <Setter Property="FontWeight" Value="SemiBold" />
-                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="CornerRadius" Value="{ThemeResource ButtonRadius}" />
                 <Setter Property="Padding" Value="18,10" />
-                <Setter Property="BorderBrush" Value="#FFFFE2AE" />
+                <Setter Property="BorderBrush" Value="{ThemeResource AccentHoverBrush}" />
                 <Setter Property="BorderThickness" Value="0" />
                 <Setter Property="HorizontalContentAlignment" Value="Center" />
                 <Setter Property="VerticalContentAlignment" Value="Center" />
@@ -51,15 +83,14 @@
                                         <VisualState x:Name="Normal" />
                                         <VisualState x:Name="PointerOver">
                                             <VisualState.Setters>
-                                                <Setter Target="Root.Background" Value="#FFF6C56B" />
-                                                <Setter Target="Root.BorderThickness" Value="1" />
+                                                <Setter Target="Root.Background" Value="{ThemeResource AccentHoverBrush}" />
                                                 <Setter Target="Motion.ScaleX" Value="1.04" />
                                                 <Setter Target="Motion.ScaleY" Value="1.04" />
                                             </VisualState.Setters>
                                         </VisualState>
                                         <VisualState x:Name="Pressed">
                                             <VisualState.Setters>
-                                                <Setter Target="Root.Background" Value="#FFC9953E" />
+                                                <Setter Target="Root.Background" Value="{ThemeResource AccentPressedBrush}" />
                                                 <Setter Target="Motion.ScaleX" Value="0.97" />
                                                 <Setter Target="Motion.ScaleY" Value="0.97" />
                                             </VisualState.Setters>
@@ -83,11 +114,11 @@
             </Style>
 
             <Style x:Key="QuietButton" TargetType="Button">
-                <Setter Property="Background" Value="#FF1C212C" />
+                <Setter Property="Background" Value="{ThemeResource PanelElevatedBrush}" />
                 <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
-                <Setter Property="BorderBrush" Value="#FF2E3442" />
+                <Setter Property="BorderBrush" Value="{ThemeResource BorderStrongBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="CornerRadius" Value="{ThemeResource ButtonRadius}" />
                 <Setter Property="Padding" Value="14,8" />
                 <Setter Property="HorizontalContentAlignment" Value="Center" />
                 <Setter Property="VerticalContentAlignment" Value="Center" />
@@ -106,14 +137,14 @@
                                         <VisualState x:Name="Normal" />
                                         <VisualState x:Name="PointerOver">
                                             <VisualState.Setters>
-                                                <Setter Target="Root.Background" Value="#FF313846" />
-                                                <Setter Target="Root.BorderBrush" Value="#FFE7B15A" />
+                                                <Setter Target="Root.Background" Value="{ThemeResource PanelHoverBrush}" />
+                                                <Setter Target="Root.BorderBrush" Value="{ThemeResource AccentBrush}" />
                                             </VisualState.Setters>
                                         </VisualState>
                                         <VisualState x:Name="Pressed">
                                             <VisualState.Setters>
-                                                <Setter Target="Root.Background" Value="#FF12161E" />
-                                                <Setter Target="Root.BorderBrush" Value="#FFE7B15A" />
+                                                <Setter Target="Root.Background" Value="{ThemeResource PanelBrush}" />
+                                                <Setter Target="Root.BorderBrush" Value="{ThemeResource AccentBrush}" />
                                             </VisualState.Setters>
                                         </VisualState>
                                         <VisualState x:Name="Disabled">
@@ -138,12 +169,12 @@
                 <Setter Property="Background" Value="Transparent" />
                 <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
                 <Setter Property="BorderBrush" Value="Transparent" />
-                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="HorizontalAlignment" Value="Stretch" />
                 <Setter Property="HorizontalContentAlignment" Value="Center" />
                 <Setter Property="VerticalContentAlignment" Value="Center" />
                 <Setter Property="Padding" Value="0,10" />
-                <Setter Property="CornerRadius" Value="10" />
+                <Setter Property="CornerRadius" Value="{ThemeResource ButtonRadius}" />
                 <Setter Property="FontSize" Value="12" />
                 <Setter Property="local:HandCursor.Enabled" Value="True" />
                 <Setter Property="Template">
@@ -160,14 +191,13 @@
                                         <VisualState x:Name="Normal" />
                                         <VisualState x:Name="PointerOver">
                                             <VisualState.Setters>
-                                                <Setter Target="Root.Background" Value="#FF2A3142" />
-                                                <Setter Target="Root.BorderBrush" Value="#FFE7B15A" />
-                                                <Setter Target="Root.BorderThickness" Value="1" />
+                                                <Setter Target="Root.Background" Value="{ThemeResource PanelHoverBrush}" />
+                                                <Setter Target="Root.BorderBrush" Value="{ThemeResource AccentBrush}" />
                                             </VisualState.Setters>
                                         </VisualState>
                                         <VisualState x:Name="Pressed">
                                             <VisualState.Setters>
-                                                <Setter Target="Root.Background" Value="#FF1A1F2A" />
+                                                <Setter Target="Root.Background" Value="{ThemeResource PanelElevatedBrush}" />
                                             </VisualState.Setters>
                                         </VisualState>
                                     </VisualStateGroup>
@@ -184,7 +214,7 @@
             </Style>
 
             <Style x:Key="PlayButton" TargetType="Button">
-                <Setter Property="Background" Value="{StaticResource GoldBrush}" />
+                <Setter Property="Background" Value="{ThemeResource AccentBrush}" />
                 <Setter Property="Width" Value="36" />
                 <Setter Property="Height" Value="36" />
                 <Setter Property="Padding" Value="0" />
@@ -206,14 +236,14 @@
                                         <VisualState x:Name="Normal" />
                                         <VisualState x:Name="PointerOver">
                                             <VisualState.Setters>
-                                                <Setter Target="Root.Background" Value="#FFF6C56B" />
+                                                <Setter Target="Root.Background" Value="{ThemeResource AccentHoverBrush}" />
                                                 <Setter Target="Motion.ScaleX" Value="1.12" />
                                                 <Setter Target="Motion.ScaleY" Value="1.12" />
                                             </VisualState.Setters>
                                         </VisualState>
                                         <VisualState x:Name="Pressed">
                                             <VisualState.Setters>
-                                                <Setter Target="Root.Background" Value="#FFC9953E" />
+                                                <Setter Target="Root.Background" Value="{ThemeResource AccentPressedBrush}" />
                                                 <Setter Target="Motion.ScaleX" Value="0.94" />
                                                 <Setter Target="Motion.ScaleY" Value="0.94" />
                                             </VisualState.Setters>
