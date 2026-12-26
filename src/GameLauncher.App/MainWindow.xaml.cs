@@ -225,6 +225,19 @@ public sealed partial class MainWindow : Window
         App.Music.SetMuted(!App.Music.IsMuted);
     }
 
+    private void OnMusicPointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        // The icon carries its own state colour; only the muted state needs
+        // the hover lift the template applies to inherited foregrounds.
+        if (App.Music.IsMuted)
+            MusicIcon.Foreground = (Brush)Application.Current.Resources["InkBrush"];
+    }
+
+    private void OnMusicPointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        UpdateMusicButton();
+    }
+
     private void OnMusicRightTapped(object sender, RightTappedRoutedEventArgs e)
     {
         var slider = new Slider
@@ -410,6 +423,28 @@ public sealed partial class MainWindow : Window
 
         AnimateOpacity(LaunchSplashOverlay, 0, 1, 240);
         UpdateGamepadHud();
+        _ = AutoHideSplashAfterAsync(gameId);
+    }
+
+    /// <summary>
+    /// Fail-safe: if detection stalls (launcher handoff to a process we
+    /// cannot attribute), get out of the splash anyway — session tracking
+    /// continues in the background and will still end/restore correctly.
+    /// </summary>
+    private async Task AutoHideSplashAfterAsync(Guid gameId)
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(75));
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_splashGameId == gameId)
+                    HideLaunchSplash();
+            });
+        }
+        catch (OperationCanceledException)
+        {
+        }
     }
 
     private void HideLaunchSplash()
@@ -993,6 +1028,15 @@ public sealed partial class MainWindow : Window
 
     private void OnRootKey(object sender, KeyRoutedEventArgs e)
     {
+        // This handler is registered with handledEventsToo, so it also runs
+        // for keys a focused editor/dialog already consumed (rename Enter,
+        // note Enter, palette Enter...). Those handlers close their editor
+        // first, which moves focus off the TextBox — so the page-level
+        // "ignore Enter while typing" guard below no longer sees a TextBox
+        // and would launch the game. If the event is already handled, the
+        // key has been claimed downstream: stay out of the way.
+        if (e.Handled)
+            return;
         var ctrl = (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control) & CoreVirtualKeyStates.Down) == CoreVirtualKeyStates.Down;
 
         if (e.Key == VirtualKey.F11)
@@ -1135,15 +1179,23 @@ public sealed partial class MainWindow : Window
 
     private void Highlight(Type page)
     {
-        var gold = (Brush)Application.Current.Resources["AccentBrush"];
-        var quiet = (Brush)Application.Current.Resources["PanelElevatedBrush"];
-        var darkInk = (Brush)Application.Current.Resources["OnAccentBrush"];
-        var lightInk = (Brush)Application.Current.Resources["InkBrush"];
+        // Selection = elevated surface + accent icon/label, no border at all:
+        // a 1px rounded gold outline rendered with visible corner breaks and
+        // shifted the row by its thickness. Gold foreground on the icon and
+        // label carries the same signal without any stroke to break.
+        var accent = (Brush)Application.Current.Resources["AccentBrush"];
+        var elevated = (Brush)Application.Current.Resources["PanelElevatedBrush"];
+        var mute = (Brush)Application.Current.Resources["MuteBrush"];
+        var transparent = new SolidColorBrush(Colors.Transparent);
 
         void Paint(Button button, bool active)
         {
-            button.Background = active ? gold : quiet;
-            button.Foreground = active ? darkInk : lightInk;
+            button.Background = active ? elevated : transparent;
+            button.BorderBrush = transparent;
+            button.BorderThickness = new Thickness(0);
+            // Children inherit Foreground: accent when active, muted otherwise.
+            // The NavButton template's PointerOver state lifts it to Ink.
+            button.Foreground = active ? accent : mute;
         }
 
         Paint(LibraryButton, page == typeof(Views.LibraryPage));
@@ -1151,13 +1203,13 @@ public sealed partial class MainWindow : Window
         Paint(StorageButton, page == typeof(Views.StoragePage));
         Paint(ScanButton, page == typeof(Views.ScanPage));
         Paint(SettingsButton, page == typeof(Views.SettingsPage));
-        // The label/icon carry their own foreground so they can stay muted while
-        // inactive yet switch to the contrast-safe OnAccent on the accent fill.
-        var settingsFg = page == typeof(Views.SettingsPage)
-            ? darkInk
-            : (Brush)Application.Current.Resources["MuteBrush"];
-        SettingsNavIcon.Foreground = settingsFg;
-        SettingsNavText.Foreground = settingsFg;
+
+        // Bottom utility buttons share the same muted baseline so their
+        // hover (template Foreground lift) matches the top nav exactly.
+        MusicButton.Foreground = mute;
+        FullscreenButton.Foreground = mute;
+        PaletteButton.Foreground = mute;
+        RandomButton.Foreground = mute;
     }
 
     private void ApplyIcon()

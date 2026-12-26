@@ -14,7 +14,7 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
         <StackPanel Spacing="6">
-            <TextBlock Text="扫描" FontSize="28" FontFamily="Segoe UI Variable Display" />
+            <TextBlock Text="扫描" FontSize="24" FontWeight="SemiBold" FontFamily="Segoe UI Variable Display" />
             <TextBlock
                 Text="先读 Steam、Epic、GOG、Xbox 已经记下的安装清单，再扫指定文件夹，把独立游戏补进来。"
                 Foreground="{StaticResource MuteBrush}"
@@ -31,7 +31,7 @@
         </StackPanel>
 
         <StackPanel Grid.Row="2" Spacing="8">
-            <TextBlock Text="文件夹" FontSize="18" />
+            <TextBlock Text="文件夹" FontSize="18" FontWeight="SemiBold" />
             <ListView x:Name="Roots" Height="132" SelectionMode="Single" />
             <StackPanel Orientation="Horizontal" Spacing="8">
                 <Button Content="添加文件夹" Style="{StaticResource QuietButton}" Click="OnAddFolder" />
@@ -47,7 +47,7 @@
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
             <StackPanel Orientation="Horizontal" Spacing="8">
-                <TextBlock Text="结果" FontSize="18" VerticalAlignment="Center" />
+                <TextBlock Text="结果" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center" />
                 <Button Content="勾选新游戏" Style="{StaticResource QuietButton}" Click="OnCheckNew" />
                 <Button Content="全不选" Style="{StaticResource QuietButton}" Click="OnCheckNone" />
             </StackPanel>

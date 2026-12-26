@@ -60,6 +60,7 @@ public sealed partial class LibraryPage : Page
     private Guid? _activeCustomShelfId;
 
     private int _gridDensity = 1; // 0=Small, 1=Medium, 2=Large
+    private double _hallCoverHeight = 216;
     private int _detailTab; // 0=Overview, 1=Launch, 2=Save, 3=Media
     private bool _bigPicture;
     private GameItemViewModel? _selectedItem;
@@ -95,10 +96,16 @@ public sealed partial class LibraryPage : Page
         KindBox.ItemsSource = Labels.LaunchKinds;
         Covers.ItemsSource = _shown;
         Filmstrip.ItemsSource = _shown;
+        HallView.SizeChanged += OnHallViewSizeChanged;
         HandCursor.Apply(HeroNoteButton);
         BuildSuggestedTags();
         SelectDetailTab(0);
         UpdateDensityButtons();
+        HookSegmentHover(SizeSmallButton, () => _gridDensity == 0);
+        HookSegmentHover(SizeMediumButton, () => _gridDensity == 1);
+        HookSegmentHover(SizeLargeButton, () => _gridDensity == 2);
+        HookSegmentHover(HallButton, () => _hall);
+        HookSegmentHover(GridButton, () => !_hall);
 
         Loaded += (_, _) =>
         {
@@ -731,12 +738,31 @@ public sealed partial class LibraryPage : Page
             ShowHero(Current);
     }
 
+    private void OnHallViewSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (e.NewSize.Height <= 0)
+            return;
+        // Filmstrip takes ~42% of the hall height (clamped); the hero star
+        // row takes the rest. CardHeight = CoverHeight + 60 (title lines),
+        // so the strip always fits the window instead of clipping titles.
+        var budget = Math.Clamp(e.NewSize.Height * 0.42, 200, 292);
+        var coverHeight = budget - 60;
+        var heroHeight = Math.Clamp(e.NewSize.Height * 0.52, 260, 430);
+        if (Math.Abs(heroHeight - HeroGrid.Height) > 6)
+            HeroGrid.Height = heroHeight;
+        if (Math.Abs(coverHeight - _hallCoverHeight) < 6)
+            return;
+        _hallCoverHeight = coverHeight;
+        if (_hall)
+            Present();
+    }
+
     private void ApplyCardSize(GameItemViewModel vm)
     {
         if (_hall)
         {
-            vm.CardWidth = 168;
-            vm.CoverHeight = 240;
+            vm.CoverHeight = _hallCoverHeight;
+            vm.CardWidth = Math.Round(_hallCoverHeight * 0.7, MidpointRounding.AwayFromZero);
             return;
         }
 
@@ -748,11 +774,33 @@ public sealed partial class LibraryPage : Page
         };
     }
 
+    private void PaintSegment(Button button, bool active)
+    {
+        var ink = (Brush)Application.Current.Resources["InkBrush"];
+        // Inside the segmented container the inactive segment is transparent;
+        // the container's elevated surface shows through.
+        button.Background = active ? ink : new SolidColorBrush(Color.FromArgb(0, 0, 0, 0));
+        button.Foreground = active ? (Brush)Application.Current.Resources["OnAccentBrush"] : ink;
+        button.BorderBrush = new SolidColorBrush(Color.FromArgb(0, 0, 0, 0));
+        button.BorderThickness = new Thickness(0);
+        button.Opacity = 1;
+    }
+
+    private void HookSegmentHover(Button button, Func<bool> isActive)
+    {
+        var ink = (Brush)Application.Current.Resources["InkBrush"];
+        var onInk = (Brush)Application.Current.Resources["OnAccentBrush"];
+        // Template hover darkens the fill; lift active-segment text while
+        // hovered so it stays readable (same treatment as shelf pills).
+        button.PointerEntered += (_, _) => { if (isActive()) button.Foreground = ink; };
+        button.PointerExited += (_, _) => { if (isActive()) button.Foreground = onInk; };
+    }
+
     private void UpdateDensityButtons()
     {
-        SizeSmallButton.Opacity = _gridDensity == 0 ? 1 : 0.55;
-        SizeMediumButton.Opacity = _gridDensity == 1 ? 1 : 0.55;
-        SizeLargeButton.Opacity = _gridDensity == 2 ? 1 : 0.55;
+        PaintSegment(SizeSmallButton, _gridDensity == 0);
+        PaintSegment(SizeMediumButton, _gridDensity == 1);
+        PaintSegment(SizeLargeButton, _gridDensity == 2);
     }
 
     private void OnSizeSmall(object sender, RoutedEventArgs e)
@@ -778,8 +826,8 @@ public sealed partial class LibraryPage : Page
 
     private void MarkViewButtons()
     {
-        HallButton.Opacity = _hall ? 1 : 0.55;
-        GridButton.Opacity = _hall ? 0.55 : 1;
+        PaintSegment(HallButton, _hall);
+        PaintSegment(GridButton, !_hall);
     }
 
     // ---- Smart Shelves ----
@@ -884,7 +932,12 @@ public sealed partial class LibraryPage : Page
 
     private Button AddShelfPill(string label, bool active, Action onClick)
     {
-        var gold = (Brush)Application.Current.Resources["AccentBrush"];
+        // Selected filters use the neutral ink surface (white focus), keeping
+        // the accent reserved for primary actions like Launch. No border at
+        // all: a 1px ink border blends into the ink fill at rest, then pops
+        // out as a fuzzy white frame once hover darkens the fill.
+        var ink = (Brush)Application.Current.Resources["InkBrush"];
+        var onInk = (Brush)Application.Current.Resources["OnAccentBrush"];
         var btn = new Button
         {
             Content = label,
@@ -892,10 +945,19 @@ public sealed partial class LibraryPage : Page
             Padding = new Thickness(12, 5, 12, 5),
             FontSize = 12,
             CornerRadius = new CornerRadius(14),
-            Background = active ? gold : (Brush)Application.Current.Resources["PanelElevatedBrush"],
-            Foreground = active ? (Brush)Application.Current.Resources["OnAccentBrush"] : (Brush)Application.Current.Resources["InkBrush"],
-            BorderBrush = active ? gold : (Brush)Application.Current.Resources["BorderStrongBrush"],
+            Background = active ? ink : (Brush)Application.Current.Resources["PanelElevatedBrush"],
+            Foreground = active ? onInk : ink,
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0, 0, 0, 0)),
+            BorderThickness = new Thickness(0),
         };
+        if (active)
+        {
+            // The template hover darkens the fill under the dark active
+            // foreground; lift the text to ink while hovered, restore after.
+            btn.PointerEntered += (_, _) => btn.Foreground = ink;
+            btn.PointerExited += (_, _) => btn.Foreground = onInk;
+        }
+
         btn.Click += (_, _) => onClick();
         ShelvesBar.Children.Add(btn);
         return btn;
@@ -983,7 +1045,7 @@ public sealed partial class LibraryPage : Page
         if (!ReferenceEquals(_currentBackdrop, source))
         {
             BackdropBack.Source = _currentBackdrop;
-            BackdropBack.Opacity = _currentBackdrop is null ? 0 : 0.44;
+            BackdropBack.Opacity = _currentBackdrop is null ? 0 : 0.3;
             _currentBackdrop = source;
 
             BackdropFront.Source = source;
@@ -1000,7 +1062,7 @@ public sealed partial class LibraryPage : Page
 
             if (source is not null)
             {
-                var fadeIn = new DoubleAnimation { From = 0, To = 0.44, Duration = duration, EasingFunction = ease };
+                var fadeIn = new DoubleAnimation { From = 0, To = 0.3, Duration = duration, EasingFunction = ease };
                 Storyboard.SetTarget(fadeIn, BackdropFront);
                 Storyboard.SetTargetProperty(fadeIn, "Opacity");
                 board.Children.Add(fadeIn);
@@ -1048,7 +1110,9 @@ public sealed partial class LibraryPage : Page
         GlowFadeStop.Color = ColorUtil.WithAlpha(bg, 0);
         HallFadeTopStop.Color = ColorUtil.WithAlpha(bg, 0x59);
         HallFadeBottomStop.Color = ColorUtil.WithAlpha(bg, 0xF2);
-        HallGlowEllipse.Opacity = 0.42 * theme.Settings.GlowIntensity;
+        HallFadeLeftStop.Color = ColorUtil.WithAlpha(bg, 0xD9);
+        HallFadeMidStop.Color = ColorUtil.WithAlpha(bg, 0x59);
+        HallGlowEllipse.Opacity = 0.3 * theme.Settings.GlowIntensity;
         switch (theme.ActiveSkin.Glow)
         {
             case "wide":
@@ -1313,7 +1377,24 @@ public sealed partial class LibraryPage : Page
     {
         if (_suspend || SearchBox is null || FilterGenreBox.SelectedItem is null || FilterPlatformBox.SelectedItem is null)
             return;
+        UpdateFilterBadge();
         ApplyFilter();
+    }
+
+    private void UpdateFilterBadge()
+    {
+        var count = 0;
+        if (FilterPlatformBox.SelectedItem is PlatformFilter { Platform: not null })
+            count++;
+        if (FilterGenreBox.SelectedItem is GenreFilter { Genre: not null })
+            count++;
+        if (SortBox.SelectedItem is SortOption sort && sort.Sort != GameSort.Recent)
+            count++;
+        FilterBadgeBorder.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        FilterBadgeText.Text = count.ToString();
+        FilterSummaryText.Text = count == 0
+            ? "当前显示全部游戏。"
+            : $"已启用 {count} 项筛选或排序条件。";
     }
 
     private bool CanReorder =>
@@ -1329,9 +1410,13 @@ public sealed partial class LibraryPage : Page
 
     private void RebuildContinue()
     {
+        // The hall hero already spotlights the selected/recent game and the
+        // filmstrip below carries the same titles with play buttons: the
+        // separate continue strip duplicated that focus and crowded the
+        // covers out of the viewport. Keep the data path, hide the strip.
+        ContinuePanel.Visibility = Visibility.Collapsed;
         if (_bigPicture || IsFiltering || _all.Count == 0)
         {
-            ContinuePanel.Visibility = Visibility.Collapsed;
             return;
         }
 
@@ -1348,7 +1433,7 @@ public sealed partial class LibraryPage : Page
                 recent.Add(favorite);
         }
 
-        ContinuePanel.Visibility = recent.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        ContinuePanel.Visibility = Visibility.Collapsed;
         ContinueList.ItemsSource = recent;
     }
 
@@ -2735,11 +2820,12 @@ public sealed partial class LibraryPage : Page
             (RandomScope.CurrentView, "当前筛选"),
         ];
 
-        var gold = (Brush)Application.Current.Resources["AccentBrush"];
+        var ink = (Brush)Application.Current.Resources["InkBrush"];
         foreach (var (scope, label) in scopes)
         {
             var captured = scope;
             var active = _randomScope == captured;
+            var onInk = (Brush)Application.Current.Resources["OnAccentBrush"];
             var btn = new Button
             {
                 Content = label,
@@ -2747,9 +2833,16 @@ public sealed partial class LibraryPage : Page
                 Padding = new Thickness(11, 5, 11, 5),
                 FontSize = 12,
                 CornerRadius = new CornerRadius(14),
-                Background = active ? gold : (Brush)Application.Current.Resources["PanelElevatedBrush"],
-                Foreground = active ? (Brush)Application.Current.Resources["OnAccentBrush"] : (Brush)Application.Current.Resources["InkBrush"],
+                Background = active ? ink : (Brush)Application.Current.Resources["PanelElevatedBrush"],
+                Foreground = active ? onInk : ink,
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0, 0, 0, 0)),
+                BorderThickness = new Thickness(0),
             };
+            if (active)
+            {
+                btn.PointerEntered += (_, _) => btn.Foreground = ink;
+                btn.PointerExited += (_, _) => btn.Foreground = onInk;
+            }
             btn.Click += (_, _) =>
             {
                 _randomScope = captured;

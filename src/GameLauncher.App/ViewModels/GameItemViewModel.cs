@@ -179,10 +179,11 @@ public sealed class GameItemViewModel : Observable
 
     public double CardHeight => _coverHeight + 60;
     public Brush Placeholder { get; }
-    // The shared accent instance is mutated in place by ThemeService, so the
-    // border recolors live even though the binding itself is not re-evaluated.
+    // Focus ring uses the neutral ink surface (white ring reads over any
+    // cover art); the shared brush instance is mutated in place by
+    // ThemeService, so the border recolors live without re-evaluating.
     public Brush AccentBorder => _selected
-        ? ThemeService.Current?.AccentSurfaceBrush ?? new SolidColorBrush(Color.FromArgb(255, 231, 177, 90))
+        ? ThemeService.Current?.GetBrush("InkBrush") ?? new SolidColorBrush(Color.FromArgb(255, 246, 241, 231))
         : ThemeService.TransparentBrush;
     public Visibility FavoriteVisibility => _record.IsFavorite ? Visibility.Visible : Visibility.Collapsed;
     public Visibility LetterVisibility => Cover is null ? Visibility.Visible : Visibility.Collapsed;

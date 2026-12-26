@@ -13,7 +13,7 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <StackPanel Spacing="4">
-                    <TextBlock Text="空间与体检" FontSize="28" FontFamily="Segoe UI Variable Display" />
+                    <TextBlock Text="空间与体检" FontSize="24" FontWeight="SemiBold" FontFamily="Segoe UI Variable Display" />
                     <TextBlock x:Name="SummaryText" Foreground="{StaticResource MuteBrush}" TextWrapping="Wrap" />
                 </StackPanel>
                 <StackPanel

@@ -9,7 +9,7 @@
             <!-- Header -->
             <Grid>
                 <StackPanel Spacing="4">
-                    <TextBlock Text="游玩足迹" FontSize="28" FontFamily="Segoe UI Variable Display" />
+                    <TextBlock Text="游玩足迹" FontSize="24" FontWeight="SemiBold" FontFamily="Segoe UI Variable Display" />
                     <TextBlock x:Name="SubtitleText" Foreground="{StaticResource MuteBrush}" />
                 </StackPanel>
                 <Border

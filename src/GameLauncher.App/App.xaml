@@ -95,6 +95,12 @@
                                                 <Setter Target="Motion.ScaleY" Value="0.97" />
                                             </VisualState.Setters>
                                         </VisualState>
+                                        <VisualState x:Name="Focused">
+                                            <VisualState.Setters>
+                                                <Setter Target="Root.BorderBrush" Value="{ThemeResource InkBrush}" />
+                                                <Setter Target="Root.BorderThickness" Value="2" />
+                                            </VisualState.Setters>
+                                        </VisualState>
                                         <VisualState x:Name="Disabled">
                                             <VisualState.Setters>
                                                 <Setter Target="Root.Opacity" Value="0.4" />
@@ -138,13 +144,17 @@
                                         <VisualState x:Name="PointerOver">
                                             <VisualState.Setters>
                                                 <Setter Target="Root.Background" Value="{ThemeResource PanelHoverBrush}" />
-                                                <Setter Target="Root.BorderBrush" Value="{ThemeResource AccentBrush}" />
                                             </VisualState.Setters>
                                         </VisualState>
                                         <VisualState x:Name="Pressed">
                                             <VisualState.Setters>
                                                 <Setter Target="Root.Background" Value="{ThemeResource PanelBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Focused">
+                                            <VisualState.Setters>
                                                 <Setter Target="Root.BorderBrush" Value="{ThemeResource AccentBrush}" />
+                                                <Setter Target="Root.BorderThickness" Value="2" />
                                             </VisualState.Setters>
                                         </VisualState>
                                         <VisualState x:Name="Disabled">
@@ -169,7 +179,7 @@
                 <Setter Property="Background" Value="Transparent" />
                 <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
                 <Setter Property="BorderBrush" Value="Transparent" />
-                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="BorderThickness" Value="0" />
                 <Setter Property="HorizontalAlignment" Value="Stretch" />
                 <Setter Property="HorizontalContentAlignment" Value="Center" />
                 <Setter Property="VerticalContentAlignment" Value="Center" />
@@ -192,7 +202,7 @@
                                         <VisualState x:Name="PointerOver">
                                             <VisualState.Setters>
                                                 <Setter Target="Root.Background" Value="{ThemeResource PanelHoverBrush}" />
-                                                <Setter Target="Root.BorderBrush" Value="{ThemeResource AccentBrush}" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource InkBrush}" />
                                             </VisualState.Setters>
                                         </VisualState>
                                         <VisualState x:Name="Pressed">
@@ -200,9 +210,16 @@
                                                 <Setter Target="Root.Background" Value="{ThemeResource PanelElevatedBrush}" />
                                             </VisualState.Setters>
                                         </VisualState>
+                                        <VisualState x:Name="Focused">
+                                            <VisualState.Setters>
+                                                <Setter Target="Root.BorderBrush" Value="{ThemeResource AccentBrush}" />
+                                                <Setter Target="Root.BorderThickness" Value="2" />
+                                            </VisualState.Setters>
+                                        </VisualState>
                                     </VisualStateGroup>
                                 </VisualStateManager.VisualStateGroups>
                                 <ContentPresenter
+                                    x:Name="ContentPresenter"
                                     Padding="{TemplateBinding Padding}"
                                     HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                     VerticalAlignment="{TemplateBinding VerticalContentAlignment}"

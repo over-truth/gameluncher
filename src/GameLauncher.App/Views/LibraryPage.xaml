@@ -9,7 +9,7 @@
     <Page.Resources>
         <Style x:Key="BareListItem" TargetType="ListViewItem">
             <Setter Property="Padding" Value="0" />
-            <Setter Property="Margin" Value="0,0,12,0" />
+            <Setter Property="Margin" Value="0,0,16,0" />
             <Setter Property="HorizontalContentAlignment" Value="Left" />
             <Setter Property="Template">
                 <Setter.Value>
@@ -21,64 +21,117 @@
         </Style>
         <Style x:Key="BareGridItem" TargetType="GridViewItem" BasedOn="{StaticResource DefaultGridViewItemStyle}">
             <Setter Property="Padding" Value="0" />
-            <Setter Property="Margin" Value="0,0,16,18" />
+            <Setter Property="Margin" Value="0,0,20,24" />
             <Setter Property="HorizontalContentAlignment" Value="Left" />
             <Setter Property="Background" Value="Transparent" />
         </Style>
     </Page.Resources>
-    <Grid>
+    <Grid x:Name="RootGrid">
+        <VisualStateManager.VisualStateGroups>
+            <VisualStateGroup>
+                <VisualState>
+                    <VisualState.StateTriggers>
+                        <AdaptiveTrigger MinWindowWidth="1008" />
+                    </VisualState.StateTriggers>
+                    <VisualState.Setters>
+                        <Setter Target="SearchBox.Width" Value="300" />
+                    </VisualState.Setters>
+                </VisualState>
+            </VisualStateGroup>
+        </VisualStateManager.VisualStateGroups>
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- Header & Controls -->
-        <Grid x:Name="HeaderBar" Padding="32,16,32,8" ColumnSpacing="12">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
-            <StackPanel Spacing="2" VerticalAlignment="Center">
-                <TextBlock Text="游戏库" FontSize="28" FontFamily="Segoe UI Variable Display" />
-                <StackPanel Orientation="Horizontal" Spacing="10">
-                    <TextBlock x:Name="CountText" Foreground="{StaticResource MuteBrush}" FontSize="13" />
-                    <TextBlock x:Name="HintText" FontSize="12" Foreground="{StaticResource AccentBrush}" Visibility="Collapsed" />
-                </StackPanel>
-            </StackPanel>
-            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" HorizontalAlignment="Right">
-                <TextBox x:Name="SearchBox" Width="196" PlaceholderText="搜索游戏 / 拼音首字母" TextChanged="OnSearchChanged" />
-                <ComboBox x:Name="FilterPlatformBox" Width="112" DisplayMemberPath="Name" SelectionChanged="OnFilterChanged" />
-                <ComboBox x:Name="FilterGenreBox" Width="136" DisplayMemberPath="Name" SelectionChanged="OnFilterChanged" />
-                <ComboBox x:Name="SortBox" Width="118" DisplayMemberPath="Name" SelectionChanged="OnFilterChanged" />
-                <Button x:Name="RandomButton" Style="{StaticResource QuietButton}" Click="OnOpenRandom" ToolTipService.ToolTip="今天玩什么（随机抽签）">
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                        <FontIcon Glyph="&#xE8B1;" FontSize="13" />
-                        <TextBlock Text="抽游" />
+        <!-- Header: row 1 title + search, row 2 shelves + filters (adaptive) -->
+        <Grid x:Name="HeaderBar" Padding="32,12,32,0" RowSpacing="8">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <Grid ColumnSpacing="16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <StackPanel VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="游戏库" FontSize="24" FontWeight="SemiBold" FontFamily="Segoe UI Variable Display" />
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <TextBlock x:Name="CountText" Foreground="{StaticResource MuteBrush}" FontSize="13" />
+                        <TextBlock x:Name="HintText" FontSize="12" Foreground="{StaticResource AccentBrush}" Visibility="Collapsed" MaxWidth="300" TextTrimming="CharacterEllipsis" />
                     </StackPanel>
-                </Button>
-                <StackPanel x:Name="DensityPanel" Orientation="Horizontal" Spacing="4" Visibility="Collapsed">
-                    <Button x:Name="SizeSmallButton" Content="小" Style="{StaticResource QuietButton}" Padding="10,8" Click="OnSizeSmall" />
-                    <Button x:Name="SizeMediumButton" Content="中" Style="{StaticResource QuietButton}" Padding="10,8" Click="OnSizeMedium" />
-                    <Button x:Name="SizeLargeButton" Content="大" Style="{StaticResource QuietButton}" Padding="10,8" Click="OnSizeLarge" />
                 </StackPanel>
-                <Button x:Name="HallButton" Content="展厅" Style="{StaticResource QuietButton}" Click="ShowHall" />
-                <Button x:Name="GridButton" Content="网格" Style="{StaticResource QuietButton}" Click="ShowGrid" />
-            </StackPanel>
+                <TextBox x:Name="SearchBox" Grid.Column="1" Width="180" MinWidth="160" CornerRadius="18" Padding="14,8" HorizontalAlignment="Right" VerticalAlignment="Center" Background="{StaticResource PanelElevatedBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" PlaceholderText="搜索游戏 / 拼音首字母" TextChanged="OnSearchChanged" />
+            </Grid>
+            <Grid Grid.Row="1" ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <ScrollViewer HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Hidden" VerticalScrollMode="Disabled">
+                    <StackPanel x:Name="ShelvesBar" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" />
+                </ScrollViewer>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Button x:Name="FilterButton" Style="{StaticResource QuietButton}" Padding="12,7" ToolTipService.ToolTip="筛选平台、类型与排序">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE71C;" FontSize="14" VerticalAlignment="Center" />
+                            <TextBlock Text="筛选" VerticalAlignment="Center" />
+                            <Border x:Name="FilterBadgeBorder" Visibility="Collapsed" Background="{StaticResource AccentBrush}" CornerRadius="8" Padding="5,0" MinWidth="16" Height="16" VerticalAlignment="Center">
+                                <TextBlock x:Name="FilterBadgeText" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource OnAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                        </StackPanel>
+                        <Button.Flyout>
+                            <Flyout>
+                                <StackPanel Width="252" Spacing="12">
+                                    <TextBlock Text="筛选与排序" FontSize="14" FontWeight="SemiBold" />
+                                    <StackPanel Spacing="4">
+                                        <TextBlock Text="平台" FontSize="12" Foreground="{StaticResource MuteBrush}" />
+                                        <ComboBox x:Name="FilterPlatformBox" HorizontalAlignment="Stretch" Background="{StaticResource PanelElevatedBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" DisplayMemberPath="Name" SelectionChanged="OnFilterChanged" />
+                                    </StackPanel>
+                                    <StackPanel Spacing="4">
+                                        <TextBlock Text="类型" FontSize="12" Foreground="{StaticResource MuteBrush}" />
+                                        <ComboBox x:Name="FilterGenreBox" HorizontalAlignment="Stretch" Background="{StaticResource PanelElevatedBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" DisplayMemberPath="Name" SelectionChanged="OnFilterChanged" />
+                                    </StackPanel>
+                                    <StackPanel Spacing="4">
+                                        <TextBlock Text="排序" FontSize="12" Foreground="{StaticResource MuteBrush}" />
+                                        <ComboBox x:Name="SortBox" HorizontalAlignment="Stretch" Background="{StaticResource PanelElevatedBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" DisplayMemberPath="Name" SelectionChanged="OnFilterChanged" />
+                                    </StackPanel>
+                                    <TextBlock x:Name="FilterSummaryText" FontSize="12" Foreground="{StaticResource MuteBrush}" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Flyout>
+                        </Button.Flyout>
+                    </Button>
+                    <Button x:Name="RandomButton" Style="{StaticResource QuietButton}" Padding="10,6" Click="OnOpenRandom" ToolTipService.ToolTip="今天玩什么（随机抽签）">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xE8B1;" FontSize="13" />
+                            <TextBlock Text="抽游" />
+                        </StackPanel>
+                    </Button>
+                    <Border x:Name="DensityPanel" Background="{StaticResource PanelElevatedBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="9" Padding="2" Visibility="Collapsed" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="2">
+                            <Button x:Name="SizeSmallButton" Content="小" Style="{StaticResource QuietButton}" Padding="8,5" CornerRadius="6" Click="OnSizeSmall" />
+                            <Button x:Name="SizeMediumButton" Content="中" Style="{StaticResource QuietButton}" Padding="8,5" CornerRadius="6" Click="OnSizeMedium" />
+                            <Button x:Name="SizeLargeButton" Content="大" Style="{StaticResource QuietButton}" Padding="8,5" CornerRadius="6" Click="OnSizeLarge" />
+                        </StackPanel>
+                    </Border>
+                    <Border Background="{StaticResource PanelElevatedBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="9" Padding="2" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="2">
+                            <Button x:Name="HallButton" Content="展厅" Style="{StaticResource QuietButton}" Padding="10,5" CornerRadius="6" Click="ShowHall" />
+                            <Button x:Name="GridButton" Content="网格" Style="{StaticResource QuietButton}" Padding="10,5" CornerRadius="6" Click="ShowGrid" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Grid>
         </Grid>
 
-        <!-- Smart Shelves Bar -->
-        <ScrollViewer Grid.Row="1" Padding="32,0,32,8" HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Hidden" VerticalScrollMode="Disabled">
-            <StackPanel x:Name="ShelvesBar" Orientation="Horizontal" Spacing="8" />
-        </ScrollViewer>
-
         <!-- Continue Strip -->
-        <StackPanel x:Name="ContinuePanel" Grid.Row="2" Visibility="Collapsed" Padding="32,0,32,8" Spacing="6">
-            <TextBlock Text="继续游玩" FontSize="14" Foreground="{StaticResource MuteBrush}" />
+        <StackPanel x:Name="ContinuePanel" Grid.Row="1" Visibility="Collapsed" Padding="32,0,32,4" Spacing="4">
+            <TextBlock Text="继续游玩" FontSize="12" Foreground="{StaticResource MuteBrush}" />
             <ListView
                 x:Name="ContinueList"
-                Height="76"
+                Height="62"
                 SelectionMode="None"
                 IsItemClickEnabled="True"
                 ItemClick="OnContinueClick"
@@ -94,8 +147,8 @@
                 <ListView.ItemTemplate>
                     <DataTemplate x:DataType="vm:GameItemViewModel">
                         <Border
-                            Width="258"
-                            Height="66"
+                            Width="248"
+                            Height="56"
                             CornerRadius="{ThemeResource PanelRadius}"
                             Background="{StaticResource PanelAlphaBrush}"
                             BorderBrush="{StaticResource BorderSubtleBrush}"
@@ -104,11 +157,11 @@
                             DoubleTapped="OnContinueDoubleTapped">
                             <Grid ColumnSpacing="10">
                                 <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="42" />
+                                    <ColumnDefinition Width="38" />
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <Grid Width="42" Height="52">
+                                <Grid Width="38" Height="44">
                                     <Border CornerRadius="6" Background="{x:Bind Placeholder, Mode=OneWay}" />
                                     <Border CornerRadius="6">
                                         <Border.Background>
@@ -139,12 +192,12 @@
         </StackPanel>
 
         <!-- Main Stage -->
-        <Grid Grid.Row="3">
+        <Grid Grid.Row="2">
             <!-- Hall View -->
             <Grid x:Name="HallView" Visibility="Collapsed">
                 <Image x:Name="BackdropBack" Stretch="UniformToFill" Opacity="0" />
                 <Image x:Name="BackdropFront" Stretch="UniformToFill" Opacity="0" />
-                <Ellipse x:Name="HallGlowEllipse" Width="780" Height="780" Margin="-200,-260,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False" Opacity="0.42">
+                <Ellipse x:Name="HallGlowEllipse" Width="780" Height="780" Margin="-200,-260,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False" Opacity="0.3">
                     <Ellipse.Fill>
                         <RadialGradientBrush Center="0.4,0.4" RadiusX="0.65" RadiusY="0.65">
                             <GradientStop x:Name="AmbientGlowStop" Color="#FFE7B15A" Offset="0" />
@@ -160,29 +213,40 @@
                         </LinearGradientBrush>
                     </Border.Background>
                 </Border>
-                <Grid Margin="36,6,36,16" RowSpacing="8">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="*" />
-                        <RowDefinition Height="304" />
-                    </Grid.RowDefinitions>
-                    <ScrollViewer HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
-                        <StackPanel x:Name="HeroPanel" MaxWidth="780" HorizontalAlignment="Left" Spacing="12" VerticalAlignment="Center" RightTapped="OnHeroRightTapped">
+                <Border IsHitTestVisible="False">
+                    <Border.Background>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                            <GradientStop x:Name="HallFadeLeftStop" Color="#D90B0D12" Offset="0" />
+                            <GradientStop x:Name="HallFadeMidStop" Color="#590B0D12" Offset="0.55" />
+                            <GradientStop Color="#000B0D12" Offset="1" />
+                        </LinearGradientBrush>
+                    </Border.Background>
+                </Border>
+                <ScrollViewer x:Name="HallScroll" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                <StackPanel Margin="36,6,36,16" Spacing="8">
+                    <Grid x:Name="HeroGrid" Height="288">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <ScrollViewer HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
+                        <StackPanel x:Name="HeroPanel" MaxWidth="680" HorizontalAlignment="Left" Spacing="8" VerticalAlignment="Top" RightTapped="OnHeroRightTapped">
                             <!-- Official Steam Logo or Fallback Title -->
                             <Image
                                 x:Name="HeroLogo"
-                                MaxHeight="104"
-                                MaxWidth="460"
+                                MaxHeight="76"
+                                MaxWidth="380"
                                 HorizontalAlignment="Left"
                                 Stretch="Uniform"
                                 Visibility="Collapsed" />
-                            <TextBlock x:Name="HeroTitle" FontSize="50" FontFamily="Segoe UI Variable Display" TextWrapping="Wrap" />
+                            <TextBlock x:Name="HeroTitle" FontSize="36" FontWeight="SemiBold" FontFamily="Segoe UI Variable Display" TextWrapping="Wrap" />
 
                             <!-- Status & Tags Pills -->
                             <StackPanel x:Name="HeroBadgesPanel" Orientation="Horizontal" Spacing="8" />
 
-                            <TextBlock x:Name="HeroMeta" Foreground="{StaticResource MuteBrush}" TextWrapping="Wrap" />
-                            <TextBlock x:Name="HeroSession" Foreground="{StaticResource AccentBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
-                            <TextBlock x:Name="HeroSummary" TextWrapping="Wrap" MaxLines="2" Opacity="0.88" />
+                            <TextBlock x:Name="HeroMeta" FontSize="14" Foreground="{StaticResource MuteBrush}" TextWrapping="Wrap" />
+                            <TextBlock x:Name="HeroSession" FontSize="13" Foreground="{StaticResource AccentBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
+                            <TextBlock x:Name="HeroSummary" FontSize="14" LineHeight="20" TextWrapping="Wrap" MaxLines="2" Opacity="0.88" />
 
                             <!-- "Where I Left Off" Inline Progress Note -->
                             <Grid MaxWidth="620" HorizontalAlignment="Left">
@@ -211,20 +275,20 @@
                                 </StackPanel>
                             </Grid>
 
-                            <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,4,0,0">
-                                <Button x:Name="LaunchButton" Content="启动" Style="{StaticResource PrimaryButton}" Click="OnLaunch" />
-                                <Button x:Name="MoreLaunchButton" Style="{StaticResource QuietButton}" Click="OnChooseProfile" Padding="12,10">
-                                    <FontIcon Glyph="&#xE70D;" FontSize="12" />
-                                </Button>
-                                <Button x:Name="FavoriteButton" Style="{StaticResource QuietButton}" Click="OnFavorite" />
-                                <Button x:Name="StatusQuickButton" Style="{StaticResource QuietButton}" Click="OnPickHeroStatus" />
-                                <Button Content="详情" Style="{StaticResource QuietButton}" Click="OnToggleDetail" />
-                            </StackPanel>
                         </StackPanel>
-                    </ScrollViewer>
+                        </ScrollViewer>
+                        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="10" Margin="0,10,0,0">
+                            <Button x:Name="LaunchButton" Content="启动" Style="{StaticResource PrimaryButton}" Padding="20,11" FontSize="14" Click="OnLaunch" />
+                            <Button x:Name="MoreLaunchButton" Style="{StaticResource QuietButton}" Click="OnChooseProfile" Padding="14,9">
+                                <FontIcon Glyph="&#xE70D;" FontSize="12" />
+                            </Button>
+                            <Button x:Name="FavoriteButton" Style="{StaticResource QuietButton}" Padding="14,9" Click="OnFavorite" />
+                            <Button x:Name="StatusQuickButton" Style="{StaticResource QuietButton}" Padding="14,9" Click="OnPickHeroStatus" />
+                            <Button Content="详情" Style="{StaticResource QuietButton}" Padding="14,9" Click="OnToggleDetail" />
+                        </StackPanel>
+                    </Grid>
                     <ListView
                         x:Name="Filmstrip"
-                        Grid.Row="1"
                         SelectionMode="Single"
                         ItemContainerStyle="{StaticResource BareListItem}"
                         SelectionChanged="OnFilmstripChanged"
@@ -242,13 +306,14 @@
                             </DataTemplate>
                         </ListView.ItemTemplate>
                     </ListView>
-                </Grid>
+                </StackPanel>
+                </ScrollViewer>
             </Grid>
 
             <!-- Grid View -->
             <GridView
                 x:Name="Covers"
-                Padding="32,4,32,28"
+                Padding="32,16,32,28"
                 SelectionMode="Single"
                 IsItemClickEnabled="False"
                 CanDragItems="True"

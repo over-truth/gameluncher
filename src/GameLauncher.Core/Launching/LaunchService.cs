@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using GameLauncher.Core.Data;
 using GameLauncher.Core.Models;
 using GameLauncher.Core.Scanning;
@@ -27,7 +28,7 @@ public sealed class LaunchService
 {
     private static readonly TimeSpan PlatformWait = TimeSpan.FromMinutes(3);
     private static readonly TimeSpan ChildWait = TimeSpan.FromSeconds(60);
-    private static readonly TimeSpan HandoffWait = TimeSpan.FromSeconds(6);
+    private static readonly TimeSpan HandoffWait = TimeSpan.FromSeconds(20);
     private const long MinimumSeconds = 15;
     private const long MaximumSeconds = 24 * 3600;
 
@@ -277,6 +278,8 @@ public sealed class LaunchService
         Process? target = null;
         try
         {
+            var startedPid = started?.Id ?? 0;
+            var startedDir = ProcessDirectory(started);
             if (started is not null && !await ExitedWithinAsync(started, TimeSpan.FromSeconds(8), cancel.Token).ConfigureAwait(false))
             {
                 target = started;
@@ -284,7 +287,7 @@ public sealed class LaunchService
             else
             {
                 started?.Dispose();
-                target = await WaitForGameProcessAsync(game, before, wait, cancel.Token).ConfigureAwait(false);
+                target = await WaitForGameProcessAsync(game, before, wait, cancel.Token, startedPid, startedDir).ConfigureAwait(false);
             }
 
             if (target is null)
@@ -304,7 +307,7 @@ public sealed class LaunchService
                     await target.WaitForExitAsync().ConfigureAwait(false);
                 played = clock.Elapsed;
                 target.Dispose();
-                target = await WaitForGameProcessAsync(game, before, HandoffWait, CancellationToken.None).ConfigureAwait(false);
+                target = await WaitForGameProcessAsync(game, before, HandoffWait, CancellationToken.None, startedPid, startedDir).ConfigureAwait(false);
             }
 
             seconds = (long)played.TotalSeconds;
@@ -351,12 +354,18 @@ public sealed class LaunchService
         return finished == wait && process.HasExited;
     }
 
-    private static async Task<Process?> WaitForGameProcessAsync(GameRecord game, HashSet<int> before, TimeSpan window, CancellationToken cancellationToken)
+    private static async Task<Process?> WaitForGameProcessAsync(
+        GameRecord game,
+        HashSet<int> before,
+        TimeSpan window,
+        CancellationToken cancellationToken,
+        int startedPid = 0,
+        string? startedDir = null)
     {
         var deadline = DateTime.UtcNow + window;
         while (DateTime.UtcNow < deadline)
         {
-            var found = FindGameProcess(game, before);
+            var found = FindGameProcess(game, before, startedPid, startedDir);
             if (found is not null)
                 return found;
             await Task.Delay(800, cancellationToken).ConfigureAwait(false);
@@ -365,8 +374,39 @@ public sealed class LaunchService
         return null;
     }
 
-    private static Process? FindGameProcess(GameRecord game, HashSet<int> before)
+    private static Process? FindGameProcess(GameRecord game, HashSet<int> before, int startedPid = 0, string? startedDir = null)
     {
+        Process? best = null;
+        var bestScore = 0;
+        var parentCache = new Dictionary<int, int>();
+
+        int ParentOf(int pid)
+        {
+            if (!parentCache.TryGetValue(pid, out var parent))
+            {
+                parent = GetParentPid(pid);
+                parentCache[pid] = parent;
+            }
+
+            return parent;
+        }
+
+        bool IsDescendantOfStarted(int pid)
+        {
+            var current = pid;
+            for (var step = 0; step < 8; step++)
+            {
+                var parent = ParentOf(current);
+                if (parent == 0 || parent == current)
+                    return false;
+                if (parent == startedPid)
+                    return true;
+                current = parent;
+            }
+
+            return false;
+        }
+
         foreach (var process in Process.GetProcesses())
         {
             try
@@ -392,13 +432,37 @@ public sealed class LaunchService
                     continue;
                 }
 
-                var matchesExe = !string.IsNullOrWhiteSpace(game.ExecutablePath)
-                    && string.Equals(path, game.ExecutablePath, StringComparison.OrdinalIgnoreCase);
-                var matchesFolder = !string.IsNullOrWhiteSpace(game.InstallPath) && IsUnder(path, game.InstallPath);
-                if (matchesExe || matchesFolder)
-                    return process;
+                // Rank candidates instead of taking the first enumeration hit:
+                // exact exe > descendant of the started process (launcher ->
+                // game handoffs where the real exe lives outside InstallPath)
+                // > under the started exe's directory > under InstallPath.
+                var score = 0;
+                if (!string.IsNullOrWhiteSpace(game.ExecutablePath)
+                    && string.Equals(path, game.ExecutablePath, StringComparison.OrdinalIgnoreCase))
+                    score = 4;
+                else if (startedPid > 0 && IsDescendantOfStarted(process.Id))
+                    score = 3;
+                else if (!string.IsNullOrWhiteSpace(startedDir) && IsUnder(path, startedDir))
+                    score = 2;
+                else if (!string.IsNullOrWhiteSpace(game.InstallPath) && IsUnder(path, game.InstallPath))
+                    score = 1;
 
-                process.Dispose();
+                if (score == 0)
+                {
+                    process.Dispose();
+                    continue;
+                }
+
+                if (score > bestScore)
+                {
+                    best?.Dispose();
+                    best = process;
+                    bestScore = score;
+                }
+                else
+                {
+                    process.Dispose();
+                }
             }
             catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
             {
@@ -406,7 +470,53 @@ public sealed class LaunchService
             }
         }
 
-        return null;
+        return best;
+    }
+
+    private static string? ProcessDirectory(Process? process)
+    {
+        try
+        {
+            return process?.MainModule?.FileName is { } fileName ? Path.GetDirectoryName(fileName) : null;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException)
+        {
+            return null;
+        }
+    }
+
+    internal static int GetParentPid(int pid)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            if (NtQueryInformationProcess(process.Handle, 0, out var info, Marshal.SizeOf<PROCESS_BASIC_INFORMATION>(), out _) != 0)
+                return 0;
+            return info.InheritedFromUniqueProcessId.ToInt32();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or ArgumentException or IOException)
+        {
+            return 0;
+        }
+    }
+
+    [DllImport("ntdll.dll", SetLastError = true)]
+    private static extern int NtQueryInformationProcess(
+        IntPtr processHandle,
+        int infoClass,
+        out PROCESS_BASIC_INFORMATION info,
+        int infoLength,
+        out int returnLength);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PROCESS_BASIC_INFORMATION
+    {
+        public IntPtr Reserved1;
+        public IntPtr PebBaseAddress;
+        public IntPtr Reserved2_0;
+        public IntPtr Reserved2_1;
+        public IntPtr UniqueProcessId;
+        public IntPtr InheritedFromUniqueProcessId;
     }
 
     private static HashSet<int> SnapshotProcessIds()
