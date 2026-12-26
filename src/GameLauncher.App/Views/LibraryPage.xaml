@@ -436,6 +436,7 @@
                                             <Button Content="选文件夹" Style="{StaticResource QuietButton}" Padding="10,6" Click="OnBrowseSaveFolder" />
                                             <Button Content="选单文件" Style="{StaticResource QuietButton}" Padding="10,6" Click="OnBrowseSaveFile" />
                                             <Button Content="保存路径" Style="{StaticResource QuietButton}" Padding="10,6" Click="OnSaveBackupConfig" />
+                                            <Button Content="智能识别存档位置" Style="{StaticResource PrimaryButton}" Padding="10,6" Click="OnSmartSaveLocations" />
                                         </StackPanel>
                                         <CheckBox x:Name="AutoBackupBox" Content="每次退出游戏自动备份存档" Click="OnAutoBackupToggled" />
                                         <StackPanel Orientation="Horizontal" Spacing="8">
@@ -473,6 +474,7 @@
                                             <Button Grid.Column="1" Content="剪贴板粘贴背景" HorizontalAlignment="Stretch" Style="{StaticResource QuietButton}" Padding="8,7" Click="OnPasteHero" />
                                         </Grid>
                                         <Button Content="从 Steam 重新搜索并匹配元数据" HorizontalAlignment="Stretch" Style="{StaticResource PrimaryButton}" Click="OnRematchSteam" />
+                                        <Button Content="联网补图补资料（免密钥）" HorizontalAlignment="Stretch" Style="{StaticResource QuietButton}" Click="OnEnrichExternal" />
                                         <CheckBox x:Name="LockMetadataBox" Content="锁定元数据（自动补全不再覆盖）" Click="OnLockMetadataToggled" />
                                         <TextBlock x:Name="ArtStatusText" FontSize="12" Foreground="{StaticResource AccentBrush}" Visibility="Collapsed" TextWrapping="Wrap" />
                                     </StackPanel>

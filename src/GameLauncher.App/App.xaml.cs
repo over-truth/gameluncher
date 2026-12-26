@@ -39,6 +39,10 @@ public partial class App : Application
         Scanner = new ScanService();
         Launcher = new LaunchService(Library);
         Metadata = new SteamMetadataClient(Path.Combine(root, "covers"));
+        Metadata.ConfigureExternal(
+            Theme.Settings.SteamGridDbApiKey,
+            Theme.Settings.IgdbClientId,
+            Theme.Settings.IgdbClientSecret);
         Saves = new SaveBackupService(Path.Combine(root, "save-backups"));
         Music = new AmbientMusicService(Path.Combine(root, "music"));
     }

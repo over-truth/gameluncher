@@ -17,16 +17,18 @@ public static class GenreMapper
             return Genre.Sports;
         if (Has(values, "survival", "horror", "生存", "恐怖", "sandbox", "沙盒"))
             return Genre.Survival;
+        // RPG/Action outrank Casual: Steam's zh category "Steam 集换式卡牌"
+        // (trading cards) otherwise misfiles every action RPG as Casual.
+        if (Has(values, "role-playing", "role playing", "rpg", "角色扮演", "jrpg"))
+            return Genre.RolePlaying;
+        if (Has(values, "fighting", "格斗", "hack and slash", "hack & slash", "souls-like", "soulslike", "动作"))
+            return Genre.Action;
         if (Has(values, "card game", "deckbuilder", "deck building", "卡牌", "rhythm", "音乐节奏", "节奏", "match-3", "match 3", "三消", "casual", "休闲"))
             return Genre.Casual;
         if (Has(values, "life sim", "dating sim", "raising sim", "模拟养成", "养成", "city builder", "management", "模拟经营", "simulation", "模拟"))
             return Genre.Simulation;
         if (Has(values, "moba", "multiplayer online battle arena", "turn-based tactics", "tactical", "tactics", "战棋", "strategy", "策略"))
             return Genre.Strategy;
-        if (Has(values, "role-playing", "role playing", "rpg", "角色扮演", "jrpg"))
-            return Genre.RolePlaying;
-        if (Has(values, "fighting", "格斗", "hack and slash", "hack & slash", "souls-like", "soulslike", "动作"))
-            return Genre.Action;
         if (Has(values, "puzzle", "adventure", "冒险", "解谜", "visual novel", "视觉小说"))
             return Genre.Adventure;
         if (Has(values, "action"))

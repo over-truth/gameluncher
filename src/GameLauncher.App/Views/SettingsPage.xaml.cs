@@ -60,6 +60,7 @@ public sealed partial class SettingsPage : Page
         RebuildSkinCards();
         SyncAccentControls();
         SyncWallpaperControls();
+        SyncExternalKeyControls();
         ActiveSkinText.Text = $"当前：{Theme.ActiveSkin.Name}";
     }
 
@@ -356,6 +357,52 @@ public sealed partial class SettingsPage : Page
         catch (Exception ex)
         {
             SetStatus($"导入失败：{ex.Message}");
+        }
+    }
+
+    // ---- External metadata providers ----
+
+    private void SyncExternalKeyControls()
+    {
+        SteamGridDbKeyBox.Password = Theme.Settings.SteamGridDbApiKey ?? "";
+        IgdbClientIdBox.Text = Theme.Settings.IgdbClientId ?? "";
+        IgdbClientSecretBox.Password = Theme.Settings.IgdbClientSecret ?? "";
+    }
+
+    private void SetExternalStatus(string text)
+    {
+        ExternalKeysStatusText.Text = text;
+        ExternalKeysStatusText.Visibility = Visibility.Visible;
+    }
+
+    private void OnSaveExternalKeys(object sender, RoutedEventArgs e)
+    {
+        Theme.Settings.SteamGridDbApiKey = SteamGridDbKeyBox.Password.Trim();
+        Theme.Settings.IgdbClientId = IgdbClientIdBox.Text.Trim();
+        Theme.Settings.IgdbClientSecret = IgdbClientSecretBox.Password.Trim();
+        Theme.SaveNow();
+        App.Metadata.ConfigureExternal(
+            Theme.Settings.SteamGridDbApiKey,
+            Theme.Settings.IgdbClientId,
+            Theme.Settings.IgdbClientSecret);
+        var state = App.Metadata.HasSteamGridDb || App.Metadata.HasIgdb
+            ? $"已保存。SteamGridDB：{(App.Metadata.HasSteamGridDb ? "官方 API" : "免密钥公开接口")}；IGDB：{(App.Metadata.HasIgdb ? "官方 API" : "Wikidata/Wikipedia 免密钥源")}。点「立刻补全全库」马上生效，之后启动时也会自动补缺失项。"
+            : "已保存（当前无密钥，将使用免密钥来源：SteamGridDB 公开接口 + Wikidata/Wikipedia + Steam 官方字段，自动补齐照常工作）。";
+        SetExternalStatus(state);
+    }
+
+    private async void OnEnrichAllExternal(object sender, RoutedEventArgs e)
+    {
+        SetExternalStatus("正在补全全库（免密钥来源自动运行；已填密钥时走官方 API），请稍候（离开本页不影响）…");
+        try
+        {
+            var records = App.Library.ListGames().ToList();
+            await App.Metadata.EnrichExternalAsync(App.Library, records, _ => { }, CancellationToken.None);
+            SetExternalStatus("补全完成，已写入数据库。回到「游戏库」即可看到新封面、开发商与年份；锁定元数据的游戏未被改动。");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            SetExternalStatus($"补全中断：{ex.Message}");
         }
     }
 

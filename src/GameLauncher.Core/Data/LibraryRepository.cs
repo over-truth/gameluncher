@@ -54,7 +54,11 @@ public sealed class LibraryRepository
                     bgm_path TEXT,
                     screenshots_path TEXT,
                     disk_size_bytes INTEGER NOT NULL DEFAULT 0,
-                    disk_size_updated_at TEXT
+                    disk_size_updated_at TEXT,
+                    developer TEXT,
+                    release_year INTEGER,
+                    igdb_id TEXT,
+                    steamgrid_id TEXT
                 );
                 CREATE UNIQUE INDEX IF NOT EXISTS ux_games_install_path ON games(install_path);
                 CREATE TABLE IF NOT EXISTS launch_profiles (
@@ -109,7 +113,11 @@ public sealed class LibraryRepository
                 ("bgm_path", "TEXT"),
                 ("screenshots_path", "TEXT"),
                 ("disk_size_bytes", "INTEGER NOT NULL DEFAULT 0"),
-                ("disk_size_updated_at", "TEXT"));
+                ("disk_size_updated_at", "TEXT"),
+                ("developer", "TEXT"),
+                ("release_year", "INTEGER"),
+                ("igdb_id", "TEXT"),
+                ("steamgrid_id", "TEXT"));
             EnsureColumns(connection, "launch_profiles",
                 ("pre_launch_command", "TEXT"),
                 ("post_exit_command", "TEXT"));
@@ -688,6 +696,10 @@ public sealed class LibraryRepository
             primary.SavePath = FirstFilled(primary.SavePath, duplicate.SavePath);
             primary.BgmPath = FirstFilled(primary.BgmPath, duplicate.BgmPath);
             primary.ScreenshotsPath = FirstFilled(primary.ScreenshotsPath, duplicate.ScreenshotsPath);
+            primary.Developer = FirstFilled(primary.Developer, duplicate.Developer);
+            primary.ReleaseYear ??= duplicate.ReleaseYear;
+            primary.IgdbId = FirstFilled(primary.IgdbId, duplicate.IgdbId);
+            primary.SteamGridId = FirstFilled(primary.SteamGridId, duplicate.SteamGridId);
 
             using (var sessions = connection.CreateCommand())
             {
@@ -741,6 +753,42 @@ public sealed class LibraryRepository
             using var command = connection.CreateCommand();
             command.CommandText = "UPDATE games SET metadata_locked = $locked WHERE id = $id";
             command.Parameters.AddWithValue("$locked", locked ? 1 : 0);
+            command.Parameters.AddWithValue("$id", id.ToString("D"));
+            command.ExecuteNonQuery();
+        }
+    }
+
+    /// <summary>
+    /// Fills external-provider fields (IGDB / SteamGridDB). Non-empty incoming
+    /// values win; empty ones keep what's stored. Respects the metadata lock
+    /// unless <paramref name="force"/> is set (manual user action).
+    /// </summary>
+    public void UpdateExternalMetadata(
+        Guid id,
+        string? developer = null,
+        int? releaseYear = null,
+        string? igdbId = null,
+        string? steamGridId = null,
+        bool force = false)
+    {
+        lock (_gate)
+        {
+            using var connection = Open();
+            using var command = connection.CreateCommand();
+            command.CommandText =
+                """
+                UPDATE games
+                SET developer = CASE WHEN $developer IS NOT NULL THEN $developer ELSE developer END,
+                    release_year = CASE WHEN $year IS NOT NULL THEN $year ELSE release_year END,
+                    igdb_id = CASE WHEN $igdb IS NOT NULL THEN $igdb ELSE igdb_id END,
+                    steamgrid_id = CASE WHEN $sgdb IS NOT NULL THEN $sgdb ELSE steamgrid_id END
+                WHERE id = $id AND ($force = 1 OR metadata_locked = 0)
+                """;
+            command.Parameters.AddWithValue("$developer", string.IsNullOrWhiteSpace(developer) ? DBNull.Value : developer.Trim());
+            command.Parameters.AddWithValue("$year", releaseYear is { } year ? (object)year : DBNull.Value);
+            command.Parameters.AddWithValue("$igdb", string.IsNullOrWhiteSpace(igdbId) ? DBNull.Value : igdbId.Trim());
+            command.Parameters.AddWithValue("$sgdb", string.IsNullOrWhiteSpace(steamGridId) ? DBNull.Value : steamGridId.Trim());
+            command.Parameters.AddWithValue("$force", force ? 1 : 0);
             command.Parameters.AddWithValue("$id", id.ToString("D"));
             command.ExecuteNonQuery();
         }
@@ -1123,13 +1171,15 @@ public sealed class LibraryRepository
                 platform_app_id, cover_path, hero_path, logo_path, added_at, last_played_at,
                 play_time_seconds, is_favorite, sort_order, folder, summary, is_hidden,
                 play_status, progress_note, tags, save_path, auto_backup_saves, metadata_locked,
-                bgm_path, screenshots_path, disk_size_bytes, disk_size_updated_at)
+                bgm_path, screenshots_path, disk_size_bytes, disk_size_updated_at,
+                developer, release_year, igdb_id, steamgrid_id)
             VALUES (
                 $id, $title, $platform, $genre, $install, $exe, $work,
                 $appId, $cover, $hero, $logo, $added, $played,
                 $play, $favorite, $sort, $folder, $summary, $hidden,
                 $playStatus, $progressNote, $tags, $savePath, $autoBackup, $metadataLocked,
-                $bgmPath, $screenshotsPath, $diskSizeBytes, $diskSizeUpdatedAt)
+                $bgmPath, $screenshotsPath, $diskSizeBytes, $diskSizeUpdatedAt,
+                $developer, $releaseYear, $igdbId, $steamGridId)
             """;
         BindGame(command, game);
         command.ExecuteNonQuery();
@@ -1195,7 +1245,11 @@ public sealed class LibraryRepository
                 bgm_path = $bgmPath,
                 screenshots_path = $screenshotsPath,
                 disk_size_bytes = $diskSizeBytes,
-                disk_size_updated_at = $diskSizeUpdatedAt
+                disk_size_updated_at = $diskSizeUpdatedAt,
+                developer = $developer,
+                release_year = $releaseYear,
+                igdb_id = $igdbId,
+                steamgrid_id = $steamGridId
             WHERE id = $id
             """;
         BindGame(command, game);
@@ -1265,6 +1319,10 @@ public sealed class LibraryRepository
         command.Parameters.AddWithValue("$screenshotsPath", string.IsNullOrWhiteSpace(game.ScreenshotsPath) ? DBNull.Value : game.ScreenshotsPath);
         command.Parameters.AddWithValue("$diskSizeBytes", game.DiskSizeBytes);
         command.Parameters.AddWithValue("$diskSizeUpdatedAt", game.DiskSizeUpdatedAt?.ToString("O") ?? (object)DBNull.Value);
+        command.Parameters.AddWithValue("$developer", string.IsNullOrWhiteSpace(game.Developer) ? DBNull.Value : game.Developer.Trim());
+        command.Parameters.AddWithValue("$releaseYear", game.ReleaseYear is { } year ? (object)year : DBNull.Value);
+        command.Parameters.AddWithValue("$igdbId", string.IsNullOrWhiteSpace(game.IgdbId) ? DBNull.Value : game.IgdbId.Trim());
+        command.Parameters.AddWithValue("$steamGridId", string.IsNullOrWhiteSpace(game.SteamGridId) ? DBNull.Value : game.SteamGridId.Trim());
     }
 
     private static void BindProfile(SqliteCommand command, LaunchProfileRecord profile)
@@ -1313,6 +1371,10 @@ public sealed class LibraryRepository
             ScreenshotsPath = OptionalString(reader, "screenshots_path"),
             DiskSizeBytes = reader.GetInt64(reader.GetOrdinal("disk_size_bytes")),
             DiskSizeUpdatedAt = OptionalString(reader, "disk_size_updated_at") is string diskAt ? DateTimeOffset.Parse(diskAt) : null,
+            Developer = OptionalString(reader, "developer"),
+            ReleaseYear = OptionalInt(reader, "release_year"),
+            IgdbId = OptionalString(reader, "igdb_id"),
+            SteamGridId = OptionalString(reader, "steamgrid_id"),
         };
     }
 

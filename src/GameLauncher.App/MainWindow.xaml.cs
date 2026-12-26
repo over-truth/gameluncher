@@ -581,7 +581,7 @@ public sealed partial class MainWindow : Window
             return;
 
         string? backupNotice = null;
-        if (game.AutoBackupSaves && !string.IsNullOrWhiteSpace(game.SavePath))
+        if (game.AutoBackupSaves && App.Saves.ResolveBackupLocations(game).Count > 0)
         {
             _ = Task.Run(() =>
             {

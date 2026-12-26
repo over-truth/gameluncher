@@ -9,6 +9,7 @@ using GameLauncher.Core.Scanning;
 using GameLauncher.Core.Search;
 using GameLauncher.Core.Stats;
 using GameLauncher.Core.Storage;
+using System.IO.Compression;
 
 int failed = 0;
 
@@ -792,6 +793,250 @@ finally
     }
     catch (IOException)
     {
+    }
+}
+
+// Phase 4: external metadata (SteamGridDB / IGDB) parsers + fields, save-location catalog, multi-location backups
+var phase4Root = Path.Combine(Path.GetTempPath(), "gamelauncher-phase4-" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(phase4Root);
+try
+{
+    var repo4 = new LibraryRepository(Path.Combine(phase4Root, "lib.db"));
+    repo4.Initialize();
+    var extDir = Path.Combine(phase4Root, "ExternalGame");
+    Directory.CreateDirectory(extDir);
+    WriteExe(Path.Combine(extDir, "ExternalGame.exe"), 4096);
+    repo4.AddOrUpgrade(new DetectedGame
+    {
+        Title = "External Game",
+        Platform = GamePlatform.Standalone,
+        InstallPath = extDir,
+        ExecutablePath = Path.Combine(extDir, "ExternalGame.exe"),
+        Confidence = DetectionConfidence.High,
+    });
+    var extGame = repo4.ListGames().Single(game => game.Title == "External Game");
+    repo4.UpdateExternalMetadata(extGame.Id, developer: "FromSoftware", releaseYear: 2022, igdbId: "1901", steamGridId: "999");
+    var withExt = repo4.Get(extGame.Id)!;
+    Check(withExt.Developer == "FromSoftware" && withExt.ReleaseYear == 2022 && withExt.IgdbId == "1901" && withExt.SteamGridId == "999", "external metadata fields persisted");
+    repo4.UpdateMetadataLock(extGame.Id, true);
+    repo4.UpdateExternalMetadata(extGame.Id, developer: "ShouldNotStick");
+    Check(repo4.Get(extGame.Id)!.Developer == "FromSoftware", "external metadata respects metadata lock");
+    repo4.UpdateExternalMetadata(extGame.Id, developer: "ForcedDev", releaseYear: null, force: true);
+    var forced = repo4.Get(extGame.Id)!;
+    Check(forced.Developer == "ForcedDev" && forced.ReleaseYear == 2022, "forced external update keeps empty fields");
+
+    var sgdbGames = SteamGridDbParser.ParseGames("""{"success":true,"data":[{"id":12345,"name":"Elden Ring"},{"id":999,"name":"Other"}]}""");
+    Check(sgdbGames.Count == 2 && sgdbGames[0].Id == "12345" && sgdbGames[0].Name == "Elden Ring", "steamgriddb games parsed");
+    var sgdbImages = SteamGridDbParser.ParseImages("""{"success":true,"data":[{"id":1,"score":10,"style":"anime","url":"https://example/anime.jpg","thumb":"https://example/anime-t.jpg"},{"id":2,"score":9,"style":"real","url":"https://example/real.jpg","thumb":"https://example/real-t.jpg"}]}""");
+    Check(sgdbImages.Count == 2 && sgdbImages[0].Score == 10, "steamgriddb images sorted by score");
+    Check(SteamGridDbParser.BestImage(sgdbImages)?.Url.Contains("real.jpg") == true, "steamgriddb best image skips anime");
+    Check(SteamGridDbParser.ParseGames("""{"success":false}""").Count == 0, "steamgriddb empty payload parses empty");
+
+    var igdbGames = IgdbParser.ParseGames("""
+        [{"id":1901,"name":"Elden Ring","summary":"A dark fantasy epic.","genres":[{"id":12,"name":"Role-playing (RPG)"}],"first_release_date":1645142400,"cover":{"image_id":"co1r7f"},"artworks":[{"image_id":"ar123"}],"involved_companies":[{"company":{"name":"Bandai Namco"},"developer":false},{"company":{"name":"FromSoftware"},"developer":true}]}]
+        """);
+    Check(igdbGames.Count == 1, "igdb games parsed");
+    var igdb = igdbGames[0];
+    Check(igdb.Id == "1901" && igdb.Developer == "FromSoftware" && igdb.ReleaseYear == 2022, "igdb developer and year extracted");
+    Check(igdb.CoverImageId == "co1r7f" && igdb.ArtworkImageIds.Count == 1 && igdb.ArtworkImageIds[0] == "ar123", "igdb artwork ids extracted");
+    Check(IgdbParser.BestMatch("Elden Ring", igdbGames)?.Id == "1901", "igdb best match picks exact title");
+    Check(IgdbParser.BestMatch("Totally Unrelated Space Sim XYZ", igdbGames) is null, "igdb best match rejects weak titles");
+    Check(ExternalGenreHint.FromIgdbLabels(igdb.GenreLabels) == Genre.RolePlaying, "igdb genre labels map to RolePlaying");
+    Check(GenreMapper.FromLabels(["动作", "角色扮演", "Steam 集换式卡牌"]) == Genre.RolePlaying, "trading cards category does not outrank rpg");
+    Check(GenreMapper.FromLabels(["休闲", "卡牌"]) == Genre.Casual, "pure card game stays casual");
+    Check(IgdbParser.CoverUrl("co1r7f").Contains("t_cover_1080p/co1r7f"), "igdb cover url shape");
+
+    // Save-location catalog with injected roots (no real user folders touched).
+    var roots = new SaveCatalogRoots(
+        UserProfile: Path.Combine(phase4Root, "user"),
+        AppData: Path.Combine(phase4Root, "user", "AppData", "Roaming"),
+        LocalAppData: Path.Combine(phase4Root, "user", "AppData", "Local"),
+        LocalLow: Path.Combine(phase4Root, "user", "AppData", "LocalLow"),
+        Documents: Path.Combine(phase4Root, "user", "Documents"),
+        SavedGames: Path.Combine(phase4Root, "user", "Saved Games"),
+        SteamPath: Path.Combine(phase4Root, "Steam"));
+    var catalogSaveDir = Path.Combine(roots.AppData, "EldenRing");
+    Directory.CreateDirectory(Path.Combine(catalogSaveDir, "ER0000"));
+    var catalogSaveFile = Path.Combine(catalogSaveDir, "ER0000", "ER0000.sl2");
+    File.WriteAllText(catalogSaveFile, "save-v1");
+    var remoteDir = Path.Combine(roots.SteamPath!, "userdata", "12345", "1245620", "remote");
+    Directory.CreateDirectory(remoteDir);
+    var remoteFile = Path.Combine(remoteDir, "autosave.dat");
+    File.WriteAllText(remoteFile, "remote-v1");
+
+    var elden = new GameRecord
+    {
+        Id = Guid.NewGuid(),
+        Title = "Elden Ring",
+        Platform = GamePlatform.Steam,
+        PlatformAppId = "1245620",
+        InstallPath = Path.Combine(phase4Root, "EldenRing"),
+    };
+    var existing = SaveLocationCatalog.ResolveExisting(elden, roots);
+    Check(existing.Any(c => c.Source == "catalog" && c.Path.Equals(catalogSaveDir, StringComparison.OrdinalIgnoreCase)), "catalog finds elden ring save dir by appid");
+    Check(existing.Any(c => c.Source == "steam-remote" && c.Exists), "steam remote save dir discovered");
+    var backupPaths = SaveLocationCatalog.ResolveBackupPaths(elden, roots);
+    Check(backupPaths.Count >= 2, "backup paths union catalog and steam remote");
+
+    var multiSvc = new SaveBackupService(Path.Combine(phase4Root, "backups"));
+    var multiInfo = multiSvc.BackupLocations(elden, backupPaths, "双位置备份");
+    using (var archive = ZipFile.OpenRead(multiInfo.FilePath))
+    {
+        var names = archive.Entries.Select(entry => entry.FullName).ToList();
+        Check(names.Contains("manifest.json"), "multi-location zip carries manifest");
+        Check(names.Any(name => name.StartsWith("loc0/", StringComparison.Ordinal)) && names.Any(name => name.StartsWith("loc1/", StringComparison.Ordinal)), "multi-location zip has per-location prefixes");
+        Check(names.Any(name => name.Contains("ER0000.sl2")) && names.Any(name => name.Contains("autosave.dat")), "multi-location zip contains both save files");
+    }
+
+    File.WriteAllText(catalogSaveFile, "corrupted");
+    File.WriteAllText(remoteFile, "corrupted-remote");
+    multiSvc.Restore(elden, multiInfo.FilePath);
+    Check(File.ReadAllText(catalogSaveFile) == "save-v1" && File.ReadAllText(remoteFile) == "remote-v1", "manifest restore brings back both locations");
+    Check(multiSvc.ListBackups(elden.Id).Count >= 2, "multi restore keeps safety snapshot");
+}
+finally
+{
+    try
+    {
+        Directory.Delete(phase4Root, recursive: true);
+    }
+    catch (IOException)
+    {
+    }
+}
+
+// Phase 5: keyless sources (SteamGridDB public endpoints, Wikidata/Wikipedia, store dates)
+{
+    var publicGames = SteamGridDbParser.ParseGames("""{"success":true,"data":[{"id":5277816,"name":"Elden Ring","verified":true,"types":["steam"],"release_date":1642723200}]}""");
+    Check(publicGames.Count == 1 && publicGames[0].Id == "5277816" && publicGames[0].ReleaseYear == 2022, "steamgriddb public autocomplete year parsed");
+
+    var publicAssets = SteamGridDbParser.ParsePublicAssets("""
+        {"success":true,"data":{"assets":[
+          {"url":"https://cdn.example/anime.jpg","thumb":"https://cdn.example/anime-t.jpg","style":"anime","upvotes":50,"nsfw":false,"is_animated":false,"mime":"image/jpeg"},
+          {"url":"https://cdn.example/nsfw.jpg","thumb":"x","style":"real","upvotes":99,"nsfw":true,"is_animated":false,"mime":"image/jpeg"},
+          {"url":"https://cdn.example/anim.webm","thumb":"x","style":"real","upvotes":88,"nsfw":false,"is_animated":true,"mime":"video/webm"},
+          {"url":"https://cdn.example/real.jpg","thumb":"https://cdn.example/real-t.jpg","style":"alternate","upvotes":10,"nsfw":false,"is_animated":false,"mime":"image/png"}
+        ]}}
+        """);
+    Check(publicAssets.Count == 2, "steamgriddb public assets filter nsfw and animated");
+    Check(SteamGridDbParser.BestImage(publicAssets)?.Url.Contains("real.jpg") == true, "steamgriddb public best image skips anime");
+
+    Check(MetadataDateParser.ParseReleaseYear("2022 年 2 月 24 日") == 2022, "store date zh year parsed");
+    Check(MetadataDateParser.ParseReleaseYear("Feb 25, 2022") == 2022, "store date en year parsed");
+    Check(MetadataDateParser.ParseReleaseYear("Coming soon") is null, "store date coming soon has no year");
+    Check(MetadataDateParser.ParseReleaseYear(null) is null, "store date null has no year");
+
+    var wdSearch = WikidataParser.ParseSearch("""{"search":[{"id":"QFILM","label":"Elden Ring","description":"upcoming film directed by someone"},{"id":"QGAME","label":"Elden Ring","description":"2022 action role-playing video game developed by FromSoftware"}]}""");
+    Check(wdSearch.Count == 2, "wikidata search parsed");
+    Check(WikidataParser.BestMatch("Elden Ring", wdSearch, [])?.Id == "QGAME", "wikidata best match rejects film namesake");
+    var wdEn = new List<WikidataCandidate> { new("QGAME", "Elden Ring", "2022 action role-playing video game") };
+    var wdZh = new List<WikidataCandidate> { new("QGAME", "Elden Ring", "2022 action role-playing video game") };
+    Check(WikidataParser.BestMatch("艾尔登法环", wdEn, wdZh)?.Id == "QGAME", "wikidata cross-language consensus accepts chinese title");
+    var wdOther = new List<WikidataCandidate> { new("QOTHER", "Elden Ring", "video game series") };
+    Check(WikidataParser.BestMatch("艾尔登法环", wdEn, wdOther) is null, "wikidata without consensus or score rejects");
+
+    var wdInfo = WikidataParser.ParseEntity("""
+        {"entities":{"Q1":{"claims":{
+          "P178":[{"mainsnak":{"datavalue":{"type":"wikibase-entityid","value":{"entity-type":"item","id":"QDEV"}}}}],
+          "P577":[{"mainsnak":{"datavalue":{"type":"time","value":{"time":"+2026-08-28T00:00:00Z"}}}},{"mainsnak":{"datavalue":{"type":"time","value":{"time":"+2022-02-25T00:00:00Z"}}}}],
+          "P136":[{"mainsnak":{"datavalue":{"type":"wikibase-entityid","value":{"entity-type":"item","id":"QGENRE"}}}}]
+        },"sitelinks":{"zhwiki":{"title":"艾爾登法環"},"enwiki":{"title":"Elden Ring"}}}}}
+        """, "Q1");
+    Check(wdInfo is not null && wdInfo.DeveloperIds.Count == 1 && wdInfo.DeveloperIds[0] == "QDEV", "wikidata developer id parsed");
+    Check(wdInfo!.ReleaseYear == 2022, "wikidata earliest release year wins");
+    Check(wdInfo.GenreIds.Count == 1 && wdInfo.ZhWikiTitle == "艾爾登法環" && wdInfo.EnWikiTitle == "Elden Ring", "wikidata genres and sitelinks parsed");
+
+    var wdLabels = WikidataParser.ParseLabels("""{"entities":{"QDEV":{"labels":{"zh":{"value":"FromSoftware"},"en":{"value":"FromSoftware Inc."}}}}}""");
+    Check(wdLabels.TryGetValue("QDEV", out var devLabel) && devLabel.Zh == "FromSoftware" && devLabel.En == "FromSoftware Inc.", "wikidata labels parsed");
+
+    var wiki = WikipediaSummaryParser.Parse("""{"title":"Elden Ring","extract":"Elden Ring is a 2022 game.","originalimage":{"source":"https://upload.wikimedia.org/box.jpg"},"thumbnail":{"source":"https://upload.wikimedia.org/thumb.jpg?utm_source=x"}}""");
+    Check(wiki is not null && wiki.Extract?.Contains("2022 game") == true && wiki.ImageUrl == "https://upload.wikimedia.org/box.jpg", "wikipedia summary prefers original image");
+    var wikiThumbOnly = WikipediaSummaryParser.Parse("""{"title":"X","extract":"text","thumbnail":{"source":"https://upload.wikimedia.org/thumb.jpg?utm_source=en.wikipedia.org&utm_campaign=api"}}""");
+    Check(wikiThumbOnly?.ImageUrl == "https://upload.wikimedia.org/thumb.jpg", "wikipedia thumbnail utm stripped");
+    var wikiStandard = WikipediaSummaryParser.Parse("""{"type":"standard","title":"Elden Ring","extract":"Elden Ring is a 2022 game."}""");
+    Check(wikiStandard?.Extract?.Contains("2022 game") == true, "wikipedia standard summary accepted");
+    Check(WikipediaSummaryParser.Parse("""{"type":"https://mediawiki.org/wiki/HyperSwitch/errors/not_found","title":"Not found"}""") is null, "wikipedia error payload rejected");
+}
+
+// Phase 6: exe icon -> proportioned cover generation (obscure-game fallback)
+{
+    var iconRoot = Path.Combine(Path.GetTempPath(), "gamelauncher-phase6-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(iconRoot);
+    try
+    {
+        var pixels = new byte[8 * 8 * 4];
+        for (var index = 0; index < pixels.Length; index += 4)
+        {
+            pixels[index] = 200;
+            pixels[index + 1] = 40;
+            pixels[index + 2] = 30;
+            pixels[index + 3] = 255;
+        }
+
+        var synthetic = new RgbaImage(8, 8, pixels);
+        var coverDest = Path.Combine(iconRoot, "game-icon-cover.png");
+        Check(IconCoverGenerator.GeneratePortrait(synthetic, coverDest), "icon portrait cover generated");
+        var coverBytes = File.ReadAllBytes(coverDest);
+        Check(coverBytes.Length > 1000 && coverBytes[0] == 137 && coverBytes[1] == 80 && coverBytes[2] == 78 && coverBytes[3] == 71, "icon cover is a png");
+        int PngWidth(byte[] b) => (b[16] << 24) | (b[17] << 16) | (b[18] << 8) | b[19];
+        int PngHeight(byte[] b) => (b[20] << 24) | (b[21] << 16) | (b[22] << 8) | b[23];
+        Check(PngWidth(coverBytes) == 600 && PngHeight(coverBytes) == 900, "icon cover is 600x900 portrait");
+        var heroDest = Path.Combine(iconRoot, "game-icon-hero.png");
+        Check(IconCoverGenerator.GenerateLandscape(synthetic, heroDest), "icon landscape hero generated");
+        var heroBytes = File.ReadAllBytes(heroDest);
+        Check(PngWidth(heroBytes) == 920 && PngHeight(heroBytes) == 430, "icon hero is 920x430 landscape");
+        Check(IconCoverGenerator.IsGeneratedIconCover(coverDest) && !IconCoverGenerator.IsGeneratedIconCover(Path.Combine(iconRoot, "game-cover.jpg")), "generated icon cover detected by name");
+        Check(IconCoverGenerator.IsGeneratedIconHero(heroDest) && !IconCoverGenerator.IsGeneratedIconHero(coverDest), "generated icon hero detected by name");
+
+        // PNG decoder round-trip (the 256px icon frames are PNG payloads).
+        var roundTripSource = new RgbaImage(4, 3, pixels[..48]);
+        var roundTripPath = Path.Combine(iconRoot, "roundtrip.png");
+        Check(IconImage.TryWritePngRgba(roundTripPath, 4, 3, roundTripSource.Rgba), "png writer emits file");
+        Check(PngDecoder.TryDecode(File.ReadAllBytes(roundTripPath), out var roundTripped)
+            && roundTripped is not null && roundTripped.Width == 4 && roundTripped.Height == 3
+            && roundTripped.Rgba[0] == pixels[0] && roundTripped.Rgba[3] == pixels[3], "png decoder round-trips pixels");
+
+        // Glyph mode: transparent icon with a solid center stays centered and saturated.
+        var glyphPixels = new byte[8 * 8 * 4];
+        for (var gy = 2; gy < 6; gy++)
+        {
+            for (var gx = 2; gx < 6; gx++)
+            {
+                var gi = (gy * 8 + gx) * 4;
+                glyphPixels[gi + 2] = 220;
+                glyphPixels[gi + 3] = 255;
+            }
+        }
+
+        var glyphDest = Path.Combine(iconRoot, "glyph-icon-cover.png");
+        Check(IconCoverGenerator.GeneratePortrait(new RgbaImage(8, 8, glyphPixels), glyphDest), "glyph icon cover generated");
+        Check(PngDecoder.TryDecode(File.ReadAllBytes(glyphDest), out var glyphCover)
+            && glyphCover is not null
+            && glyphCover.Rgba[(450 * 600 + 300) * 4 + 2] > 150, "glyph cover center is the glyph colour");
+
+        var notepad = Path.Combine(Environment.SystemDirectory, "notepad.exe");
+        if (File.Exists(notepad))
+        {
+            Check(IconImage.TryExtractPixelsFromFile(notepad, out var extracted) && extracted is not null && extracted.Width == 256, "exe embedded icon extracted at 256");
+            var iconGame = new GameRecord
+            {
+                Id = Guid.NewGuid(),
+                Title = "Obscure Test Game",
+                InstallPath = iconRoot,
+                ExecutablePath = notepad,
+            };
+            Check(IconImage.TryExtractPixelsForGame(iconGame) is not null, "game exe icon found via candidate sources");
+        }
+    }
+    finally
+    {
+        try
+        {
+            Directory.Delete(iconRoot, recursive: true);
+        }
+        catch (IOException)
+        {
+        }
     }
 }
 

@@ -29,6 +29,10 @@ public sealed class GameRecord
     public bool MetadataLocked { get; set; }
     public string? BgmPath { get; set; }
     public string? ScreenshotsPath { get; set; }
+    public string? Developer { get; set; }
+    public int? ReleaseYear { get; set; }
+    public string? IgdbId { get; set; }
+    public string? SteamGridId { get; set; }
     public long DiskSizeBytes { get; set; }
     public DateTimeOffset? DiskSizeUpdatedAt { get; set; }
     public List<LaunchProfileRecord> Profiles { get; set; } = [];

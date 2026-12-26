@@ -108,6 +108,15 @@ public sealed class ThemeSettings
 
     public List<ImportedSkinRecord> ImportedSkins { get; set; } = [];
 
+    /// <summary>Optional SteamGridDB API key (free account). Empty disables that provider.</summary>
+    public string SteamGridDbApiKey { get; set; } = "";
+
+    /// <summary>Optional IGDB (Twitch) OAuth client id. Empty disables IGDB.</summary>
+    public string IgdbClientId { get; set; } = "";
+
+    /// <summary>Optional IGDB (Twitch) OAuth client secret. Stored only in local settings.json.</summary>
+    public string IgdbClientSecret { get; set; } = "";
+
     [JsonIgnore]
     public Theming.AccentMode Mode =>
         Enum.TryParse<Theming.AccentMode>(AccentMode, ignoreCase: true, out var mode)

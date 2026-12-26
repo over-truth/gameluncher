@@ -198,6 +198,36 @@
                 </StackPanel>
             </Border>
 
+            <!-- External metadata providers -->
+            <Border
+                Background="{StaticResource PanelBrush}"
+                BorderBrush="{StaticResource BorderSubtleBrush}"
+                BorderThickness="1"
+                CornerRadius="12"
+                Padding="20,18">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="元数据来源（可选）" FontSize="16" FontWeight="SemiBold" />
+                    <TextBlock
+                        Text="密钥不是必需的：不填也能自动补齐——Steam 官方字段、SteamGridDB 公开接口（封面/背景/Logo）和 Wikidata/Wikipedia（开发商、年份、简介）全部免密钥运行。填上密钥后，SteamGridDB 与 IGDB 改走官方 API，限流配额更稳、数据更全。密钥只保存在本机 settings.json，不会上传。"
+                        Foreground="{StaticResource MuteBrush}"
+                        FontSize="12"
+                        TextWrapping="Wrap" />
+                    <PasswordBox x:Name="SteamGridDbKeyBox" Header="SteamGridDB API Key（steamgriddb.com 注册账号后在个人资料里申请）" />
+                    <TextBox x:Name="IgdbClientIdBox" Header="IGDB Client ID（dev.twitch.tv 控制台创建应用）" />
+                    <PasswordBox x:Name="IgdbClientSecretBox" Header="IGDB Client Secret" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Content="保存密钥" Style="{StaticResource PrimaryButton}" Padding="14,8" Click="OnSaveExternalKeys" />
+                        <Button Content="立刻补全全库（SteamGridDB + IGDB）" Style="{StaticResource QuietButton}" Padding="14,8" Click="OnEnrichAllExternal" />
+                    </StackPanel>
+                    <TextBlock
+                        x:Name="ExternalKeysStatusText"
+                        Foreground="{StaticResource AccentBrush}"
+                        FontSize="12"
+                        TextWrapping="Wrap"
+                        Visibility="Collapsed" />
+                </StackPanel>
+            </Border>
+
         </StackPanel>
     </ScrollViewer>
 </Page>

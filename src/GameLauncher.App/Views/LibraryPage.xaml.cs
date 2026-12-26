@@ -1800,7 +1800,9 @@ public sealed partial class LibraryPage : Page
     {
         _suspend = true;
         DetailTitleText.Text = vm.Title;
-        DetailSubText.Text = $"{vm.PlatformLabel} · {Labels.PlayTime(vm.Record.PlayTimeSeconds)}";
+        DetailSubText.Text = $"{vm.PlatformLabel} · {Labels.PlayTime(vm.Record.PlayTimeSeconds)}"
+            + (string.IsNullOrWhiteSpace(vm.Record.Developer) ? "" : $" · {vm.Record.Developer}")
+            + (vm.Record.ReleaseYear is { } year ? $" · {year}" : "");
         DetailStatusBox.SelectedItem = Labels.AllPlayStatuses.First(o => o.Status == vm.Record.PlayStatus);
         GameGenreBox.SelectedItem = Labels.AllGenres.First(o => o.Genre == vm.Record.Genre);
         DetailNoteBox.Text = vm.Record.ProgressNote ?? "";
@@ -2233,10 +2235,18 @@ public sealed partial class LibraryPage : Page
         var path = Current.Record.SavePath;
         if (string.IsNullOrWhiteSpace(path))
         {
-            SelectDetailTab(2);
-            SaveStatusText.Text = "请先在这里指定本地存档目录或文件。";
-            SaveStatusText.Visibility = Visibility.Visible;
-            return;
+            var found = App.Saves.ResolveBackupLocations(Current.Record);
+            if (found.Count > 0)
+            {
+                path = found[0];
+            }
+            else
+            {
+                SelectDetailTab(2);
+                SaveStatusText.Text = "请先在这里指定本地存档目录或文件，或点「智能识别存档位置」。";
+                SaveStatusText.Visibility = Visibility.Visible;
+                return;
+            }
         }
 
         var dir = Directory.Exists(path) ? path : Path.GetDirectoryName(path);
@@ -2285,6 +2295,37 @@ public sealed partial class LibraryPage : Page
 
     private void OnAutoBackupToggled(object sender, RoutedEventArgs e) => SaveCurrentBackupConfig(AutoBackupBox.IsChecked == true ? "已开启退出自动备份。" : "已关闭退出自动备份。");
 
+    private void OnSmartSaveLocations(object sender, RoutedEventArgs e)
+    {
+        if (Current is null)
+            return;
+        var found = App.Saves.ResolveExistingCandidates(Current.Record);
+        if (found.Count == 0)
+        {
+            SaveStatusText.Text = "没有在已知存档位置库里找到现存的存档（常见目录与 Steam 云缓存都查过了）。请用「选文件夹 / 选单文件」手动指定一次，之后备份会记住它。";
+            SaveStatusText.Visibility = Visibility.Visible;
+            return;
+        }
+
+        var explicitPath = Current.Record.SavePath;
+        var primary = !string.IsNullOrWhiteSpace(explicitPath) && (Directory.Exists(explicitPath) || File.Exists(explicitPath))
+            ? explicitPath
+            : found[0].Path;
+        SavePathBox.Text = primary;
+        SaveCurrentBackupConfig("");
+
+        var lines = new List<string>
+        {
+            $"智能识别到 {found.Count} 个现存存档位置，备份时会一起打包（还原按各自原路径写回）：",
+        };
+        lines.AddRange(found.Select(item => $"· {item.Label}：{item.Path}"));
+        if (!string.IsNullOrWhiteSpace(explicitPath)
+            && !found.Any(item => string.Equals(item.Path, explicitPath, StringComparison.OrdinalIgnoreCase)))
+            lines.Add($"· 你保存的主位置：{explicitPath}");
+        SaveStatusText.Text = string.Join("\n", lines);
+        SaveStatusText.Visibility = Visibility.Visible;
+    }
+
     private void SaveCurrentBackupConfig(string message)
     {
         if (_suspend || Current is null)
@@ -2319,8 +2360,10 @@ public sealed partial class LibraryPage : Page
 
         try
         {
+            var locationCount = App.Saves.ResolveBackupLocations(Current.Record).Count;
             var info = App.Saves.Backup(Current.Record, noteBox.Text);
-            SaveStatusText.Text = $"已备份：{info.CreatedAt:MM-dd HH:mm}（{Labels.FormatBytes(info.SizeBytes)}）";
+            SaveStatusText.Text = $"已备份：{info.CreatedAt:MM-dd HH:mm}（{Labels.FormatBytes(info.SizeBytes)}）"
+                + (locationCount > 1 ? $"，共 {locationCount} 个存档位置" : "");
             SaveStatusText.Visibility = Visibility.Visible;
             RefreshBackupsList(Current);
         }
@@ -2555,6 +2598,36 @@ public sealed partial class LibraryPage : Page
             Current.Refresh(fresh);
         ArtStatusText.Text = locked ? "已锁定：自动补全将不再覆盖此游戏。" : "已解锁：允许自动补全缺失封面。";
         ArtStatusText.Visibility = Visibility.Visible;
+    }
+
+    private async void OnEnrichExternal(object sender, RoutedEventArgs e)
+    {
+        if (Current is null)
+            return;
+        var vm = Current;
+        ArtStatusText.Text = "正在联网补图与资料（SteamGridDB + Wikidata/Wikipedia，免密钥；已填密钥时走官方 API）…";
+        ArtStatusText.Visibility = Visibility.Visible;
+        try
+        {
+            var updated = await App.Metadata.ApplyExternalMatchAsync(App.Library, vm.Record, CancellationToken.None);
+            if (updated is not null)
+            {
+                vm.Refresh(updated);
+                RefreshGenreFilters();
+                ShowHero(vm);
+                PopulateDetail(vm);
+                var facts = string.IsNullOrWhiteSpace(updated.Developer) && updated.ReleaseYear is null
+                    ? "没有找到可信匹配（可能是生僻冷门标题；可在「设置 → 元数据来源」填密钥启用 IGDB 官方 API 再试）。"
+                    : $"完成：{updated.Developer} · {updated.ReleaseYear?.ToString() ?? "年份未知"}，封面/背景/Logo 已按可用来源补齐。";
+                ArtStatusText.Text = facts;
+                ArtStatusText.Visibility = Visibility.Visible;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            ArtStatusText.Text = $"补全失败：{ex.Message}";
+            ArtStatusText.Visibility = Visibility.Visible;
+        }
     }
 
     private async void OnRematchSteam(object sender, RoutedEventArgs e)
