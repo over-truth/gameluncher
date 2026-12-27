@@ -1522,20 +1522,22 @@ public sealed partial class LibraryPage : Page
         var menu = new MenuFlyout();
         menu.Items.Add(Item(vm.LaunchLabel, "\uE768", () => _ = PrimaryAction(vm)));
         menu.Items.Add(Item("详情与设置", "\uE70F", () => OpenDetail(vm)));
+        menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(StatusSubMenu(vm));
         menu.Items.Add(Item("重命名", "\uE8AC", () => _ = RenameGame(vm)));
         menu.Items.Add(FolderMenu(vm));
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(Item("打开游戏目录", "\uE838", () => _ = OpenFolder(vm)));
         menu.Items.Add(Item("在 PCGamingWiki 查找", "\uE774", () => OpenPcGamingWiki(vm)));
-        menu.Items.Add(Item("隐藏", "\uE7E8", () => _ = HideGame(vm)));
+        menu.Items.Add(new MenuFlyoutSeparator());
+        menu.Items.Add(Item("隐藏", "\uE7B3", () => _ = HideGame(vm)));
         menu.Items.Add(Item("移除", "\uE74D", () => _ = RemoveGame(vm)));
         menu.ShowAt(anchor);
     }
 
     private MenuFlyoutSubItem StatusSubMenu(GameItemViewModel vm)
     {
-        var sub = new MenuFlyoutSubItem { Text = $"标记状态 · {Labels.PlayStatusName(vm.Record.PlayStatus)}" };
+        var sub = SubItem($"标记状态 · {Labels.PlayStatusName(vm.Record.PlayStatus)}", "\uE8EC");
         foreach (var opt in Labels.AllPlayStatuses)
         {
             var status = opt.Status;
@@ -1556,7 +1558,7 @@ public sealed partial class LibraryPage : Page
 
     private MenuFlyoutSubItem FolderMenu(GameItemViewModel vm)
     {
-        var move = new MenuFlyoutSubItem { Text = "移至文件夹" };
+        var move = SubItem("移至文件夹", "\uE8B7");
         foreach (var name in FolderNames())
         {
             var folder = name;
@@ -1568,7 +1570,7 @@ public sealed partial class LibraryPage : Page
             move.Items.Add(new MenuFlyoutSeparator());
         move.Items.Add(Item("新建文件夹…", "\uE710", () => _ = CreateFolder(vm)));
         if (!string.IsNullOrWhiteSpace(vm.Record.Folder))
-            move.Items.Add(Item("移出文件夹", "\uE74D", () => AssignFolder(vm, null)));
+            move.Items.Add(Item("移出文件夹", "\uE72B", () => AssignFolder(vm, null)));
         return move;
     }
 
@@ -1683,6 +1685,14 @@ public sealed partial class LibraryPage : Page
             Text = text,
             Icon = new FontIcon { Glyph = glyph },
             Command = new RelayCommand(action),
+        };
+
+    // 子菜单同样必须带图标，否则与同级菜单项文字错位。
+    private static MenuFlyoutSubItem SubItem(string text, string glyph)
+        => new()
+        {
+            Text = text,
+            Icon = new FontIcon { Glyph = glyph },
         };
 
     // 单选菜单项：只有当前值带勾，其余用透明勾占位以保持文字左对齐。
